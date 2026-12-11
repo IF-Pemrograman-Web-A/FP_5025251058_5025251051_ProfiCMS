@@ -14,8 +14,8 @@ ProfiCMS adalah aplikasi web portofolio profesional yang dilengkapi **Content Ma
 
 | Anggota | NRP |
 |---|---|
-| Mahasiswa 1 | 5025251058 |
-| Mahasiswa 2 | 5025251051 |
+| Shine Lee Romenzio Tarigan | 5025251058 |
+| Andra Safir Gemintang| 5025251051 |
 
 ## Daftar Isi
 
