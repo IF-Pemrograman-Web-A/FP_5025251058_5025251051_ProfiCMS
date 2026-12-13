@@ -1,15 +1,3 @@
--- =============================================================
--- ProfiCMS database schema
--- Target: MariaDB 10.4+ / MySQL compatible
--- Database: proficms
---
--- This file creates the five tables used by the current ProfiCMS
--- frontend/API. It contains STRUCTURE ONLY (no real user data,
--- messages, uploaded file records, or passwords).
---
--- Safe to run on a fresh database. Existing tables are not dropped.
--- =============================================================
-
 CREATE DATABASE IF NOT EXISTS `proficms`
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
