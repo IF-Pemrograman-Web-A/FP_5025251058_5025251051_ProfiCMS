@@ -1,0 +1,61 @@
+digraph ERD {
+  graph [rankdir=TB, splines=ortho, nodesep=0.35, ranksep=0.35, pad=0.25, bgcolor="#EFEFE1", fontname="Arial", label="ProfiCMS — Physical Database Schema\nCurrent implementation: 5 tables; no declared foreign-key constraints", labelloc=t, fontsize=18, fontcolor="#304B8E"];
+  node [shape=plain, fontname="Arial"];
+  edge [style=invis];
+
+  users [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" COLOR="#304B8E" BGCOLOR="#FCFCF7">
+      <TR><TD BGCOLOR="#304B8E"><FONT COLOR="white"><B>users</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>PK</B> id : INT(11)</TD></TR>
+      <TR><TD ALIGN="LEFT">username : VARCHAR(100)</TD></TR>
+      <TR><TD ALIGN="LEFT">email : VARCHAR(150)</TD></TR>
+      <TR><TD ALIGN="LEFT">password : VARCHAR(255)</TD></TR>
+      <TR><TD ALIGN="LEFT">created_at : TIMESTAMP</TD></TR>
+    </TABLE>
+  >];
+  profile_sections [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" COLOR="#4688BD" BGCOLOR="#FCFCF7">
+      <TR><TD BGCOLOR="#4688BD"><FONT COLOR="white"><B>profile_sections</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>PK</B> id : INT(11)</TD></TR>
+      <TR><TD ALIGN="LEFT">section_name : VARCHAR(100)</TD></TR>
+      <TR><TD ALIGN="LEFT">title : VARCHAR(180)</TD></TR>
+      <TR><TD ALIGN="LEFT">content : LONGTEXT</TD></TR>
+      <TR><TD ALIGN="LEFT">status : ENUM(draft, published)</TD></TR>
+    </TABLE>
+  >];
+  projects [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" COLOR="#4688BD" BGCOLOR="#FCFCF7">
+      <TR><TD BGCOLOR="#4688BD"><FONT COLOR="white"><B>projects</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>PK</B> id : INT(11)</TD></TR>
+      <TR><TD ALIGN="LEFT">title : VARCHAR(180)</TD></TR>
+      <TR><TD ALIGN="LEFT">description : TEXT</TD></TR>
+      <TR><TD ALIGN="LEFT">status : ENUM(draft, published)</TD></TR>
+      <TR><TD ALIGN="LEFT">image_path : VARCHAR(255), NULL</TD></TR>
+    </TABLE>
+  >];
+  media [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" COLOR="#83D7EA" BGCOLOR="#FCFCF7">
+      <TR><TD BGCOLOR="#83D7EA"><FONT COLOR="#263A56"><B>media</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>PK</B> id : INT(11)</TD></TR>
+      <TR><TD ALIGN="LEFT">file_name : VARCHAR(255)</TD></TR>
+      <TR><TD ALIGN="LEFT">file_path : VARCHAR(255)</TD></TR>
+      <TR><TD ALIGN="LEFT">is_profile_photo : TINYINT(1)</TD></TR>
+    </TABLE>
+  >];
+  messages [label=<
+    <TABLE BORDER="1" CELLBORDER="0" CELLSPACING="0" CELLPADDING="7" COLOR="#304B8E" BGCOLOR="#FCFCF7">
+      <TR><TD BGCOLOR="#304B8E"><FONT COLOR="white"><B>messages</B></FONT></TD></TR>
+      <TR><TD ALIGN="LEFT"><B>PK</B> id : INT UNSIGNED</TD></TR>
+      <TR><TD ALIGN="LEFT">name : VARCHAR(100)</TD></TR>
+      <TR><TD ALIGN="LEFT">email : VARCHAR(150)</TD></TR>
+      <TR><TD ALIGN="LEFT">subject : VARCHAR(180)</TD></TR>
+      <TR><TD ALIGN="LEFT">message : TEXT</TD></TR>
+      <TR><TD ALIGN="LEFT">is_read : TINYINT(1)</TD></TR>
+      <TR><TD ALIGN="LEFT">created_at : TIMESTAMP</TD></TR>
+    </TABLE>
+  >];
+
+  note [shape=box, style="rounded,filled", fillcolor="#E2F2F6", color="#83D7EA", fontcolor="#263A56", fontsize=10, label="Schema note\nNo FOREIGN KEY constraints are declared.\nprojects.image_path stores a path string that is selected from media.file_path.\nmedia.is_profile_photo marks the profile image."];
+
+  {rank=same; users; profile_sections; projects; media; messages;}
+}

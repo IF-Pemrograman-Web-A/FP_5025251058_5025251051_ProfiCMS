@@ -1,0 +1,35 @@
+
+.hero {
+  text-align: center;
+  padding: 100px 20px;
+}
+
+.hero-label {
+  color: #60a5fa;
+  font-weight: bold;
+  letter-spacing: 3px;
+}
+
+.hero h1 {
+  font-size: 48px;
+  margin-bottom: 10px;
+}
+
+.hero h2 {
+  color: #60a5fa;
+  font-size: 28px;
+}
+
+.hero-description {
+  color: #94a3b8;
+  font-size: 18px;
+}
+
+.hero button {
+  background-color: #2563eb;
+  color: white;
+  border: none;
+  padding: 14px 25px;
+  border-radius: 8px;
+  cursor: pointer;
+}
