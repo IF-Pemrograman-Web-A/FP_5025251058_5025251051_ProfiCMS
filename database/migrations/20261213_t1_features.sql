@@ -1,5 +1,5 @@
 -- ProfiCMS T1 feature migration (MariaDB 10.4 / MySQL compatible)
--- Run this once in phpMyAdmin with database `proficms` selected.
+-- Select the intended ProfiCMS database in phpMyAdmin and run this migration once.
 -- Existing rows are kept and receive the default status 'published'.
 
 ALTER TABLE profile_sections

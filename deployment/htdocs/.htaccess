@@ -1,0 +1,26 @@
+Options -Indexes
+DirectoryIndex index.html index.php
+
+<IfModule mod_rewrite.c>
+RewriteEngine On
+
+# Protect private backend source/configuration and local-only utilities.
+RewriteRule ^backend/(config|helpers)(/|$) - [F,L,NC]
+RewriteRule ^backend/(test|create_admin)\.php$ - [F,L,NC]
+
+# PHP API and uploaded media are real paths; do not route them to React.
+RewriteRule ^backend/ - [L]
+
+# Serve existing files/folders normally, otherwise use the React SPA entry point.
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+RewriteRule ^ index.html [L]
+</IfModule>
+
+# HTTPS is already used for the production URL. Only enable a forced redirect
+# after confirming the hosting account consistently serves a valid SSL certificate.
+# <IfModule mod_rewrite.c>
+# RewriteCond %{HTTPS} !=on
+# RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+# </IfModule>

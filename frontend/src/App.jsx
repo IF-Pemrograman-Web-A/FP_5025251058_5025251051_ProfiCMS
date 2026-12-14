@@ -1,25 +1,62 @@
 
 import { useEffect, useRef, useState } from "react";
 
-const PROJECT_API = "http://localhost:8000/api/projects.php";
-const PROFILE_API = "http://localhost:8000/api/profile.php";
-const MEDIA_API = "http://localhost:8000/api/media.php";
-const LOGIN_API = "http://localhost:8000/api/login.php";
-const AUTH_API = "http://localhost:8000/api/auth.php";
-const LOGOUT_API = "http://localhost:8000/api/logout.php";
-const MESSAGES_API = "http://localhost:8000/api/messages.php";
+// Local development talks to the PHP dev server. Production uses the same-origin /backend path.
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "/backend")).replace(/\/+$/, "");
+const apiUrl = (path) => `${API_BASE_URL}/${String(path).replace(/^\/+/, "")}`;
+const assetUrl = (path) => apiUrl(path);
 
-const apiFetch = (url, options = {}) => fetch(url, {
-  ...options,
-  credentials: "include",
-});
+const PROJECT_API = apiUrl("api/projects.php");
+const PROFILE_API = apiUrl("api/profile.php");
+const MEDIA_API = apiUrl("api/media.php");
+const LOGIN_API = apiUrl("api/login.php");
+const AUTH_API = apiUrl("api/auth.php");
+const LOGOUT_API = apiUrl("api/logout.php");
+const MESSAGES_API = apiUrl("api/messages.php");
+const CSRF_API = apiUrl("api/csrf.php");
+
+// Every state-changing request first obtains a session-bound CSRF token.
+const apiFetch = async (url, options = {}) => {
+  const requestedMethod = String(options.method || "GET").toUpperCase();
+  const headers = new Headers(options.headers || {});
+  let requestUrl = url;
+  let requestOptions = { ...options };
+
+  // InfinityFree free hosting accepts GET and POST only. On production,
+  // tunnel PUT/PATCH/DELETE through POST using a restricted _method query.
+  // Local development keeps the original HTTP verbs for normal REST testing.
+  if (!import.meta.env.DEV && ["PUT", "PATCH", "DELETE"].includes(requestedMethod)) {
+    const separator = requestUrl.includes("?") ? "&" : "?";
+    requestUrl = `${requestUrl}${separator}_method=${requestedMethod}`;
+    requestOptions.method = "POST";
+  }
+
+  if (!["GET", "HEAD", "OPTIONS"].includes(requestedMethod)) {
+    const tokenResponse = await fetch(CSRF_API, {
+      method: "GET",
+      credentials: "include",
+      headers: { Accept: "application/json" },
+    });
+    const tokenResult = await tokenResponse.json().catch(() => ({}));
+    if (!tokenResponse.ok || !tokenResult.csrfToken) {
+      throw new Error(tokenResult.message || "Unable to initialize the secure request. Please refresh and try again.");
+    }
+    headers.set("X-CSRF-Token", tokenResult.csrfToken);
+  }
+
+  return fetch(requestUrl, {
+    ...requestOptions,
+    headers,
+    credentials: "include",
+  });
+};
 
 const palette = {
   page: "bg-[#EFEFE1]",
   card: "bg-[#FCFCF7]",
   border: "border-[#DDE2DF]",
   text: "text-[#263A56]",
-  muted: "text-[#718094]",
+  muted: "text-[#596A7D]",
   primary: "bg-[#4688BD]",
   primaryHover: "hover:bg-[#304B8E]",
   cyan: "bg-[#83D7EA]",
@@ -58,12 +95,13 @@ function sanitizeRichHtml(html) {
       }
       if (node.tagName === "IMG") {
         const src = (node.getAttribute("src") || "").trim();
-        const safe = /^https?:\/\/localhost:8000\/uploads\/[a-zA-Z0-9._-]+$/i.test(src)
-          || /^\/?uploads\/[a-zA-Z0-9._-]+$/.test(src);
-        if (!safe) {
+        const uploadMatch = src.match(/(?:^|\/)uploads\/([a-zA-Z0-9._-]+)$/i);
+        if (!uploadMatch) {
           node.remove();
           return;
         }
+        // Store environment-neutral upload paths in HTML, then resolve to localhost or /backend.
+        node.setAttribute("src", assetUrl(`uploads/${uploadMatch[1]}`));
         node.setAttribute("loading", "lazy");
       }
       cleanNode(node);
@@ -182,7 +220,7 @@ function RichTextEditor({ value, onChange, media = [] }) {
   const insertSelectedImage = () => {
     const item = media.find((entry) => String(entry.id) === String(selectedMediaId));
     if (!item) return;
-    const source = `http://localhost:8000/${item.file_path}`;
+    const source = assetUrl(item.file_path);
     const alt = String(item.file_name || "Portfolio image").replace(/[&<>\"]/g, "");
     editorRef.current?.focus();
     document.execCommand("insertHTML", false, `<img src="${source}" alt="${alt}" />`);
@@ -212,7 +250,7 @@ function RichTextEditor({ value, onChange, media = [] }) {
           </div>
         </div>
         <div ref={editorRef} contentEditable suppressContentEditableWarning role="textbox" aria-label="Rich text content editor" aria-multiline="true" onInput={(event) => onChange(sanitizeRichHtml(event.currentTarget.innerHTML))} className="proficms-rich-content min-h-[170px] px-4 py-4 text-[13px] leading-7 text-[#263A56] outline-none focus:bg-[#FCFCF7]" />
-        <div className="border-t border-[#DDE2DF] px-4 py-2 text-[10px] text-[#718094]">Format text, add lists and links, or insert an image from Media Manager.</div>
+        <div className="border-t border-[#DDE2DF] px-4 py-2 text-[10px] text-[#596A7D]">Format text, add lists and links, or insert an image from Media Manager.</div>
       </div>
 
       {linkDialogOpen && (
@@ -220,9 +258,9 @@ function RichTextEditor({ value, onChange, media = [] }) {
           <form role="dialog" aria-modal="true" aria-labelledby="link-dialog-title" onSubmit={insertLink} className="my-auto w-full max-w-md rounded-2xl border border-[#DDE2DF] bg-[#FCFCF7] p-5 shadow-[0_24px_80px_rgba(23,45,80,.24)] sm:p-7">
             <div className="flex items-start justify-between gap-4 border-b border-[#DDE2DF] pb-4">
               <div>
-                <p className="text-[10px] uppercase tracking-[0.2em] text-[#718094]">Content editor / Insert link</p>
+                <p className="text-[10px] uppercase tracking-[0.2em] text-[#596A7D]">Content editor / Insert link</p>
                 <h3 id="link-dialog-title" className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#263A56]">Add a link</h3>
-                <p className="mt-1 text-[12px] leading-5 text-[#718094]">Tambahkan tautan ke teks yang dipilih atau buat teks tautan baru.</p>
+                <p className="mt-1 text-[12px] leading-5 text-[#596A7D]">Tambahkan tautan ke teks yang dipilih atau buat teks tautan baru.</p>
               </div>
               <button type="button" onClick={closeLinkDialog} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#DDE2DF] text-lg text-[#586B7E] transition hover:bg-[#EAF5F7]" aria-label="Close dialog">×</button>
             </div>
@@ -235,7 +273,7 @@ function RichTextEditor({ value, onChange, media = [] }) {
               <div>
                 <label htmlFor="proficms-link-url" className="mb-1.5 block text-[10px] font-semibold uppercase tracking-[0.15em] text-[#586B7E]">Website / email / phone address</label>
                 <input id="proficms-link-url" value={linkUrl} onChange={(event) => { setLinkUrl(event.target.value); setLinkError(""); }} placeholder="https://example.com" autoFocus inputMode="url" className="w-full rounded-lg border border-[#D5E0E5] bg-white px-3.5 py-3 text-[13px] text-[#263A56] outline-none transition placeholder:text-[#A0AAB2] focus:border-[#4688BD] focus:ring-2 focus:ring-[#83D7EA]/35" />
-                <p className="mt-1.5 text-[10px] text-[#718094]">Mendukung https://, http://, mailto:, dan tel:.</p>
+                <p className="mt-1.5 text-[10px] text-[#596A7D]">Mendukung https://, http://, mailto:, dan tel:.</p>
                 {linkError && <p role="alert" className="mt-2 rounded-lg border border-[#E8C9C3] bg-[#FBF0ED] px-3 py-2 text-[11px] text-[#9B5147]">{linkError}</p>}
               </div>
             </div>
@@ -333,7 +371,7 @@ export function PublicProfile() {
   if (loading) {
     return (
       <main className="min-h-screen bg-[#F8F8F1] px-6 py-20 text-[#263A56]">
-        <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">ProfiCMS™ / Portfolio</p>
+        <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">ProfiCMS™ / Portfolio</p>
         <p className="mt-8 font-serif text-2xl italic">Loading portfolio...</p>
       </main>
     );
@@ -342,10 +380,10 @@ export function PublicProfile() {
   if (error) {
     return (
       <main className="min-h-screen bg-[#F8F8F1] px-6 py-20 text-[#263A56]">
-        <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">ProfiCMS™ / Portfolio</p>
+        <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">ProfiCMS™ / Portfolio</p>
         <h1 className="mt-8 font-serif text-3xl">Portfolio unavailable.</h1>
-        <p className="mt-3 max-w-xl text-sm text-[#718094]">{error}</p>
-        <p className="mt-6 text-xs text-[#718094]">Check that the PHP API server is running at localhost:8000.</p>
+        <p className="mt-3 max-w-xl text-sm text-[#596A7D]">{error}</p>
+        <p className="mt-6 text-xs text-[#596A7D]">Please check the connection and try again.</p>
       </main>
     );
   }
@@ -355,7 +393,7 @@ export function PublicProfile() {
       <main className="mx-auto min-h-screen max-w-[1440px] bg-[#F8F8F1]">
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DDE2DF] px-6 py-5 sm:px-10 lg:px-16">
           <a href="/portfolio" className="font-sans text-xl font-black tracking-[-0.08em]">
-            PROFI<span className="font-serif font-normal italic text-[#4688BD]">CMS</span>
+            PROFI<span className="font-serif font-normal italic text-[#304B8E]">CMS</span>
           </a>
           <nav className="flex items-center gap-5 text-[11px] uppercase tracking-[0.16em] text-[#586B7E] sm:gap-8">
             <a href="#about" className="hover:text-[#4688BD]">About</a>
@@ -366,7 +404,7 @@ export function PublicProfile() {
 
         <section className="grid gap-8 border-b-2 border-[#263A56] px-6 py-14 sm:px-10 sm:py-20 lg:grid-cols-[1.2fr_0.8fr] lg:items-end lg:px-16">
           <div>
-            <p className="mb-6 text-[11px] uppercase tracking-[0.24em] text-[#718094]">Personal portfolio / Selected work</p>
+            <p className="mb-6 text-[11px] uppercase tracking-[0.24em] text-[#596A7D]">Personal portfolio / Selected work</p>
             <h1 className="max-w-[950px] font-sans text-[clamp(38px,6vw,72px)] font-semibold uppercase leading-[0.9] tracking-[-0.075em]">
               {about?.title || "Personal"}<br />
               <span className="font-serif font-normal italic tracking-[-0.075em] text-[#4688BD]">portfolio.</span>
@@ -376,11 +414,11 @@ export function PublicProfile() {
             {about?.content ? (
               <RichContent content={about.content} className="max-w-[440px] font-serif text-xl leading-[1.35] text-[#44566D]" />
             ) : (
-              <p className="max-w-[360px] font-serif text-xl italic leading-[1.35] text-[#718094]">
+              <p className="max-w-[360px] font-serif text-xl italic leading-[1.35] text-[#596A7D]">
                 Profile information will appear here when it has been added in the editor.
               </p>
             )}
-            <p className="mt-7 border-t border-[#DDE2DF] pt-3 text-[12px] uppercase tracking-[0.18em] text-[#718094]">
+            <p className="mt-7 border-t border-[#DDE2DF] pt-3 text-[12px] uppercase tracking-[0.18em] text-[#596A7D]">
               Profile / Projects / Background
             </p>
           </div>
@@ -390,16 +428,16 @@ export function PublicProfile() {
           <section className="grid gap-0 border-b border-[#DDE2DF] lg:grid-cols-[1.35fr_0.65fr]">
             <div className="max-h-[620px] overflow-hidden bg-[#E6F3F6]">
               <img
-                src={`http://localhost:8000/${heroImage.file_path}`}
+                src={assetUrl(heroImage.file_path)}
                 alt={heroImage.file_name}
                 className="h-full max-h-[620px] w-full object-cover"
               />
             </div>
             <div className="flex flex-col justify-between border-t border-[#DDE2DF] p-6 sm:p-10 lg:border-l lg:border-t-0 lg:p-12">
-              <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Image archive / 01</p>
+              <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Image archive / 01</p>
               <div>
                 <p className="font-serif text-2xl italic">Visual notes.</p>
-                <p className="mt-3 break-words text-[12px] leading-5 text-[#718094]">{heroImage.file_name}</p>
+                <p className="mt-3 break-words text-[12px] leading-5 text-[#596A7D]">{heroImage.file_name}</p>
               </div>
             </div>
           </section>
@@ -408,24 +446,24 @@ export function PublicProfile() {
         <section id="work" className="border-b-2 border-[#263A56] px-6 py-14 sm:px-10 lg:px-16 lg:py-20">
           <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-4">
             <div>
-              <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">01 / Selected work</p>
+              <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">01 / Selected work</p>
               <h2 className="mt-2 font-serif text-3xl tracking-[-0.05em] sm:text-4xl">Projects & experiments</h2>
             </div>
-            <p className="text-[11px] uppercase tracking-[0.15em] text-[#718094]">{projects.length} entries</p>
+            <p className="text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">{projects.length} entries</p>
           </div>
 
           {projects.length === 0 ? (
-            <p className="py-10 font-serif text-2xl italic text-[#718094]">No projects have been published yet.</p>
+            <p className="py-10 font-serif text-2xl italic text-[#596A7D]">No projects have been published yet.</p>
           ) : (
             <div className="grid gap-px bg-[#DDE2DF] md:grid-cols-2">
               {projects.map((project, index) => (
                 <article key={project.id} className={`flex min-h-[230px] flex-col justify-between p-6 sm:p-8 ${index % 2 === 0 ? "bg-[#E6F3F6]" : "bg-[#F4F5ED]"}`}>
                   <div className="flex items-center justify-between">
-                    <p className="text-[12px] uppercase tracking-[0.18em] text-[#718094]">Work / {String(index + 1).padStart(2, "0")}</p>
+                    <p className="text-[12px] uppercase tracking-[0.18em] text-[#596A7D]">Work / {String(index + 1).padStart(2, "0")}</p>
                     <span className="font-serif text-xl italic text-[#4688BD]">↗</span>
                   </div>
                   <div className="mt-12">
-                    {project.image_path && <img src={`http://localhost:8000/${project.image_path}`} alt={`${project.title} preview`} loading="lazy" className="mb-5 aspect-[16/9] w-full max-w-[520px] rounded-lg object-cover" />}
+                    {project.image_path && <img src={assetUrl(project.image_path)} alt={`${project.title} preview`} loading="lazy" className="mb-5 aspect-[16/9] w-full max-w-[520px] rounded-lg object-cover" />}
                     <h3 className="max-w-[560px] font-sans text-2xl font-semibold leading-[1.05] tracking-[-0.04em] sm:text-3xl">{project.title}</h3>
                     {project.description && <RichContent content={project.description} className="mt-4 max-w-[520px] text-[11px] leading-[1.7] text-[#586B7E]" />}
                   </div>
@@ -437,13 +475,13 @@ export function PublicProfile() {
 
         <section id="about" className="grid gap-10 border-b border-[#DDE2DF] px-6 py-14 sm:px-10 lg:grid-cols-[0.7fr_1.3fr] lg:px-16 lg:py-20">
           <div>
-            <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">02 / About</p>
+            <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">02 / About</p>
             <h2 className="mt-2 font-serif text-3xl tracking-[-0.05em]">Background</h2>
           </div>
           <div className="grid gap-8 sm:grid-cols-2">
             {[education, skills, experience].filter(Boolean).map((section, index) => (
               <article key={section.id} className="border-t border-[#DDE2DF] pt-4">
-                <p className="text-[12px] uppercase tracking-[0.18em] text-[#718094]">
+                <p className="text-[12px] uppercase tracking-[0.18em] text-[#596A7D]">
                   0{index + 1} / {section.section_name}
                 </p>
                 <h3 className="mt-3 font-serif text-2xl">{section.title || section.section_name}</h3>
@@ -451,7 +489,7 @@ export function PublicProfile() {
               </article>
             ))}
             {!education && !skills && !experience && (
-              <p className="text-sm text-[#718094]">Education, skills, and experience details have not been added yet.</p>
+              <p className="text-sm text-[#596A7D]">Education, skills, and experience details have not been added yet.</p>
             )}
           </div>
         </section>
@@ -459,14 +497,14 @@ export function PublicProfile() {
         {media.length > 1 && (
           <section className="border-b border-[#DDE2DF] px-6 py-14 sm:px-10 lg:px-16">
             <div className="mb-7">
-              <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">03 / Visual archive</p>
+              <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">03 / Visual archive</p>
               <h2 className="mt-2 font-serif text-3xl">Images & references</h2>
             </div>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {media.map((item, index) => (
                 <figure key={item.id} className="min-w-0">
                   <div className="aspect-[4/5] overflow-hidden bg-[#E6F3F6]">
-                    <img src={`http://localhost:8000/${item.file_path}`} alt={item.file_name} className="h-full w-full object-cover" loading="lazy" />
+                    <img src={assetUrl(item.file_path)} alt={item.file_name} className="h-full w-full object-cover" loading="lazy" />
                   </div>
                   <figcaption className="mt-2 truncate text-[11px] text-[#586B7E]">{item.file_name}</figcaption>
                 </figure>
@@ -477,29 +515,29 @@ export function PublicProfile() {
 
         <section id="contact" className="grid gap-8 border-b border-[#DDE2DF] px-6 py-14 sm:px-10 lg:grid-cols-[0.7fr_1.3fr] lg:px-16 lg:py-20">
           <div>
-            <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">04 / Contact</p>
+            <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">04 / Contact</p>
             <h2 className="mt-2 font-serif text-3xl tracking-[-0.05em]">Start a conversation.</h2>
-            <p className="mt-3 max-w-xs text-[12px] leading-6 text-[#718094]">Send a note using the form. Messages go directly to the portfolio owner's inbox.</p>
+            <p className="mt-3 max-w-xs text-[12px] leading-6 text-[#596A7D]">Send a note using the form. Messages go directly to the portfolio owner's inbox.</p>
           </div>
           <form onSubmit={handleContactSubmit} className="grid gap-4 sm:grid-cols-2">
-            <div><label htmlFor="contact-name" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Name</label><input id="contact-name" required maxLength={100} value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
-            <div><label htmlFor="contact-email" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Email</label><input id="contact-email" type="email" required maxLength={150} value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
-            <div className="sm:col-span-2"><label htmlFor="contact-subject" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Subject</label><input id="contact-subject" required maxLength={180} value={contactForm.subject} onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
-            <div className="sm:col-span-2"><label htmlFor="contact-message" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Message</label><textarea id="contact-message" required minLength={10} maxLength={5000} rows={5} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-3 text-sm leading-6 outline-none focus:border-[#4688BD]" /></div>
+            <div><label htmlFor="contact-name" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Name</label><input id="contact-name" required maxLength={100} value={contactForm.name} onChange={(e) => setContactForm({ ...contactForm, name: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
+            <div><label htmlFor="contact-email" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Email</label><input id="contact-email" type="email" required maxLength={150} value={contactForm.email} onChange={(e) => setContactForm({ ...contactForm, email: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
+            <div className="sm:col-span-2"><label htmlFor="contact-subject" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Subject</label><input id="contact-subject" required maxLength={180} value={contactForm.subject} onChange={(e) => setContactForm({ ...contactForm, subject: e.target.value })} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-sm outline-none focus:border-[#4688BD]" /></div>
+            <div className="sm:col-span-2"><label htmlFor="contact-message" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Message</label><textarea id="contact-message" required minLength={10} maxLength={5000} rows={5} value={contactForm.message} onChange={(e) => setContactForm({ ...contactForm, message: e.target.value })} className="w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-3 text-sm leading-6 outline-none focus:border-[#4688BD]" /></div>
             <input type="text" name="website" value={contactForm.website} onChange={(e) => setContactForm({ ...contactForm, website: e.target.value })} tabIndex={-1} autoComplete="off" aria-hidden="true" className="absolute -left-[10000px] h-px w-px opacity-0" />
             <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
               <p role="status" aria-live="polite" className={`text-[12px] ${contactFeedback?.type === "error" ? "text-[#A54F45]" : "text-[#2F6F68]"}`}>{contactFeedback?.text || "Your details are only used to respond to this message."}</p>
-              <button type="submit" disabled={contactSending} className="min-h-11 rounded-lg bg-[#4688BD] px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-[#304B8E] disabled:opacity-50">{contactSending ? "Sending…" : "Send message ↗"}</button>
+              <button type="submit" disabled={contactSending} className="min-h-11 rounded-lg bg-[#304B8E] px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-[#263A56] disabled:opacity-50">{contactSending ? "Sending…" : "Send message ↗"}</button>
             </div>
           </form>
         </section>
 
         <footer id="details" className="flex flex-wrap items-end justify-between gap-6 px-6 py-10 sm:px-10 lg:px-16">
           <div>
-            <p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">End of index</p>
+            <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">End of index</p>
             <p className="mt-3 font-serif text-2xl italic">Thank you for looking.</p>
           </div>
-          <p className="text-[12px] uppercase tracking-[0.17em] text-[#718094]">ProfiCMS™ / Personal portfolio</p>
+          <p className="text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">ProfiCMS™ / Personal portfolio</p>
         </footer>
       </main>
     </div>
@@ -1005,20 +1043,20 @@ function AdminDashboard({ user, onLogout }) {
             <div>
               <div className="flex items-center gap-2.5">
                 <img src="/proficms-logo-mark.png" alt="" aria-hidden="true" className="h-10 w-10 shrink-0 object-contain" />
-                <div className="font-sans text-[20px] font-semibold leading-none tracking-[-0.055em]">Profi<span className="font-serif font-normal italic text-[#4688BD]">CMS</span><sup className="ml-0.5 align-super font-sans text-[8px] font-semibold tracking-normal text-[#4688BD]">™</sup></div>
+                <div className="font-sans text-[20px] font-semibold leading-none tracking-[-0.055em]">Profi<span className="font-serif font-normal italic text-[#304B8E]">CMS</span><sup className="ml-0.5 align-super font-sans text-[8px] font-semibold tracking-normal text-[#304B8E]">™</sup></div>
               </div>
-              <p className="mt-3 text-[11px] uppercase tracking-[0.22em] text-[#718094]">Personal archive / 2026</p>
+              <p className="mt-3 text-[11px] uppercase tracking-[0.22em] text-[#596A7D]">Personal archive / 2026</p>
             </div>
-            <span className="font-serif text-2xl italic text-[#4688BD] lg:hidden">01</span>
+            <span className="font-serif text-2xl italic text-[#304B8E] lg:hidden">01</span>
           </div>
 
           <div className="mx-6 h-px bg-[#D5E0E5]" />
-          <p className="px-6 pb-3 pt-7 text-[12px] font-semibold uppercase tracking-[0.24em] text-[#718094]">Contents</p>
+          <p className="px-6 pb-3 pt-7 text-[12px] font-semibold uppercase tracking-[0.24em] text-[#596A7D]">Contents</p>
           <nav className="grid grid-cols-2 gap-1 px-3 pb-4 sm:grid-cols-4 lg:grid-cols-1 lg:pb-5">
             {menuItems.map((item, index) => (
               <button key={item.id} onClick={() => setActivePage(item.id)}
-                className={`group flex min-w-0 w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors ${activePage === item.id ? "border border-[#C6DDE6] bg-[#E0F2F5] text-[#304B8E] shadow-[inset_3px_0_0_#4688BD]" : "border border-transparent text-[#63758A] hover:bg-[#EAF5F7] hover:text-[#263A56]"}`}>
-                <span className={`w-5 font-serif text-[12px] italic ${activePage === item.id ? "text-[#4688BD]" : "text-[#718094]"}`}>0{index + 1}</span>
+                className={`group flex min-w-0 w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors ${activePage === item.id ? "border border-[#C6DDE6] bg-[#E0F2F5] text-[#304B8E] shadow-[inset_3px_0_0_#4688BD]" : "border border-transparent text-[#4D6075] hover:bg-[#EAF5F7] hover:text-[#263A56]"}`}>
+                <span className={`w-5 font-serif text-[12px] italic ${activePage === item.id ? "text-[#304B8E]" : "text-[#596A7D]"}`}>0{index + 1}</span>
                 <span className="text-[11px] tracking-[0.01em]">{item.label}</span>
                 {activePage === item.id && <span className="ml-auto text-[13px]">↗</span>}
               </button>
@@ -1028,8 +1066,8 @@ function AdminDashboard({ user, onLogout }) {
           <div className="mt-auto hidden px-6 pb-7 lg:block">
             <div className="border-t border-[#D5E0E5] pt-5">
               <p className="font-serif text-[18px] italic text-[#586B7E]">A place for the work.</p>
-              <p className="mt-2 max-w-[155px] text-[11px] leading-[1.7] text-[#718094]">A personal space to shape your profile and keep selected work in order.</p>
-              <div className="mt-8 flex items-center justify-between text-[12px] uppercase tracking-[0.18em] text-[#718094]"><span>ProfiCMS™</span><span>v.01</span></div>
+              <p className="mt-2 max-w-[155px] text-[11px] leading-[1.7] text-[#596A7D]">A personal space to shape your profile and keep selected work in order.</p>
+              <div className="mt-8 flex items-center justify-between text-[12px] uppercase tracking-[0.18em] text-[#596A7D]"><span>ProfiCMS™</span><span>v.01</span></div>
             </div>
           </div>
         </aside>
@@ -1037,9 +1075,9 @@ function AdminDashboard({ user, onLogout }) {
         {/* EDITORIAL CANVAS */}
         <main className="min-w-0 px-4 pb-12 sm:px-8 lg:px-10 xl:px-14">
           <header className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border-b border-[#DDE2DF] py-3">
-            <div className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Index <span className="px-2 text-[#83D7EA]">/</span> {menuItems.find((item) => item.id === activePage)?.label}</div>
+            <div className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Index <span className="px-2 text-[#83D7EA]">/</span> {menuItems.find((item) => item.id === activePage)?.label}</div>
             <div className="flex items-center gap-4">
-              <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.16em] text-[#718094]"><span className="h-1.5 w-1.5 rounded-full bg-[#4688BD]" /> {user?.username || "Admin"} / Workspace</div>
+              <div className="flex items-center gap-2 text-[12px] uppercase tracking-[0.16em] text-[#596A7D]"><span className="h-1.5 w-1.5 rounded-full bg-[#4688BD]" /> {user?.username || "Admin"} / Workspace</div>
               <button onClick={onLogout} className="border border-[#D5E0E5] px-3 py-2 text-[12px] uppercase tracking-[0.15em] transition hover:border-[#263A56] hover:bg-[#263A56] hover:text-[#F8F8F1]">Log out ↗</button>
             </div>
           </header>
@@ -1049,34 +1087,34 @@ function AdminDashboard({ user, onLogout }) {
             <section className="pt-9 sm:pt-14">
               <div className="relative grid gap-8 border-b-2 border-[#263A56] pb-9 xl:grid-cols-[minmax(0,1fr)_250px] xl:items-end">
                 <div>
-                  <p className="mb-5 text-[12px] font-semibold uppercase tracking-[0.25em] text-[#718094]">Personal content management / Dashboard</p>
-                  <h1 className="max-w-[900px] font-sans text-[clamp(30px,4vw,50px)] font-medium leading-[1.04] tracking-[-0.045em]">Manage your<br/><span className="font-serif font-normal italic tracking-[-0.045em] text-[#4688BD]">workspace.</span></h1>
+                  <p className="mb-5 text-[12px] font-semibold uppercase tracking-[0.25em] text-[#596A7D]">Personal content management / Dashboard</p>
+                  <h1 className="max-w-[900px] font-sans text-[clamp(30px,4vw,50px)] font-medium leading-[1.04] tracking-[-0.045em]">Manage your<br/><span className="font-serif font-normal italic tracking-[-0.045em] text-[#304B8E]">workspace.</span></h1>
                 </div>
                 <div className="flex flex-col justify-end xl:pb-1">
                   <p className="max-w-[230px] font-serif text-[20px] leading-[1.18]">One place for the things you make and the story behind them.</p>
-                  <p className="mt-5 border-t border-[#DDE2DF] pt-3 text-[12px] uppercase tracking-[0.18em] text-[#718094]">Profile · Projects · Media</p>
+                  <p className="mt-5 border-t border-[#DDE2DF] pt-3 text-[12px] uppercase tracking-[0.18em] text-[#596A7D]">Profile · Projects · Media</p>
                 </div>
-                <span className="absolute right-0 top-0 hidden font-serif text-[12px] italic text-[#718094] xl:block">Fig. 01 — Workspace</span>
+                <span className="absolute right-0 top-0 hidden font-serif text-[12px] italic text-[#596A7D] xl:block">Fig. 01 — Workspace</span>
               </div>
 
               <div className="stats-grid grid grid-cols-1 border-b border-[#DDE2DF] sm:grid-cols-3">
-                <div className="py-5 pr-3 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#718094]">Projects</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(projects.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#718094]">In your collection</p></div>
-                <div className="border-t border-[#DDE2DF] px-0 py-5 sm:border-l sm:border-t-0 sm:px-7 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#718094]">Profile sections</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(sections.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#718094]">Personal details</p></div>
-                <div className="border-t border-[#DDE2DF] py-5 sm:border-l sm:border-t-0 sm:pl-7 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#718094]">Media files</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(media.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#718094]">Stored locally</p></div>
+                <div className="py-5 pr-3 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#596A7D]">Projects</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(projects.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#596A7D]">In your collection</p></div>
+                <div className="border-t border-[#DDE2DF] px-0 py-5 sm:border-l sm:border-t-0 sm:px-7 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#596A7D]">Profile sections</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(sections.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#596A7D]">Personal details</p></div>
+                <div className="border-t border-[#DDE2DF] py-5 sm:border-l sm:border-t-0 sm:pl-7 sm:py-7"><p className="text-[12px] uppercase tracking-[0.19em] text-[#596A7D]">Media files</p><p className="mt-2 font-sans text-2xl font-semibold tracking-[-0.06em] sm:text-3xl">{String(media.length).padStart(2,"0")}</p><p className="mt-1 text-[11px] text-[#596A7D]">Stored locally</p></div>
               </div>
 
               <div className="grid gap-10 py-9 xl:grid-cols-[1.3fr_0.7fr] xl:gap-14">
                 <div>
-                  <div className="mb-5 flex items-end justify-between border-b border-[#DDE2DF] pb-3"><div><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">01 / Selected work</p><h2 className="mt-2 font-serif text-2xl tracking-[-0.05em]">Recent projects</h2></div><button onClick={() => setActivePage("projects")} className="text-[12px] uppercase tracking-[0.15em] text-[#4688BD] hover:underline">All projects ↗</button></div>
-                  {loadingProjects ? <p className="py-8 text-xs text-[#718094]">Loading projects...</p> : projects.length === 0 ? <div className="border border-dashed border-[#DDE2DF] py-12 text-center"><p className="font-serif text-2xl italic">Nothing here yet.</p><p className="mt-2 text-[12px] text-[#718094]">Your projects will appear here.</p></div> : <div className="grid gap-3 sm:grid-cols-2">{projects.slice(0,4).map((project,index)=><article key={project.id} className={`soft-panel flex min-h-[180px] min-w-0 flex-col justify-between p-5 ${index%2===0?"bg-[#F8F8F1]":"bg-[#F5F6EE]"}`}><div className="flex justify-between"><span className="text-[12px] uppercase tracking-[0.17em] text-[#718094]">Work / {String(index+1).padStart(2,"0")}</span><span className="font-serif text-lg italic text-[#4688BD]">↗</span></div><div><h3 className="max-w-[300px] font-sans text-[22px] font-semibold uppercase leading-[1] tracking-[-0.045em]">{project.title}</h3><p className="mt-3 line-clamp-2 max-w-[280px] text-[12px] leading-[1.6] text-[#586B7E]">{project.description || "No description added."}</p></div></article>)}</div>}
+                  <div className="mb-5 flex items-end justify-between border-b border-[#DDE2DF] pb-3"><div><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">01 / Selected work</p><h2 className="mt-2 font-serif text-2xl tracking-[-0.05em]">Recent projects</h2></div><button onClick={() => setActivePage("projects")} className="text-[12px] uppercase tracking-[0.15em] text-[#304B8E] hover:underline">All projects ↗</button></div>
+                  {loadingProjects ? <p className="py-8 text-xs text-[#596A7D]">Loading projects...</p> : projects.length === 0 ? <div className="border border-dashed border-[#DDE2DF] py-12 text-center"><p className="font-serif text-2xl italic">Nothing here yet.</p><p className="mt-2 text-[12px] text-[#596A7D]">Your projects will appear here.</p></div> : <div className="grid gap-3 sm:grid-cols-2">{projects.slice(0,4).map((project,index)=><article key={project.id} className={`soft-panel flex min-h-[180px] min-w-0 flex-col justify-between p-5 ${index%2===0?"bg-[#F8F8F1]":"bg-[#F5F6EE]"}`}><div className="flex justify-between"><span className="text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">Work / {String(index+1).padStart(2,"0")}</span><span className="font-serif text-lg italic text-[#304B8E]">↗</span></div><div><h3 className="max-w-[300px] font-sans text-[22px] font-semibold uppercase leading-[1] tracking-[-0.045em]">{project.title}</h3><p className="mt-3 line-clamp-2 max-w-[280px] text-[12px] leading-[1.6] text-[#586B7E]">{project.description || "No description added."}</p></div></article>)}</div>}
                 </div>
 
                 <div>
-                  <div className="mb-5 border-b border-[#DDE2DF] pb-3"><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">02 / About</p><h2 className="mt-2 font-serif text-2xl tracking-[-0.05em]">Profile notes</h2></div>
+                  <div className="mb-5 border-b border-[#DDE2DF] pb-3"><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">02 / About</p><h2 className="mt-2 font-serif text-2xl tracking-[-0.05em]">Profile notes</h2></div>
                   {loadingProfile ? (
-                    <p className="py-6 text-xs text-[#718094]">Loading profile...</p>
+                    <p className="py-6 text-xs text-[#596A7D]">Loading profile...</p>
                   ) : sections.length === 0 ? (
-                    <p className="border-t border-[#DDE2DF] py-6 text-xs text-[#718094]">
+                    <p className="border-t border-[#DDE2DF] py-6 text-xs text-[#596A7D]">
                       No profile information has been added yet.
                     </p>
                   ) : (
@@ -1089,7 +1127,7 @@ function AdminDashboard({ user, onLogout }) {
                         >
                           <div className="flex items-start justify-between gap-4">
                             <div className="min-w-0">
-                              <p className="text-[12px] uppercase tracking-[0.17em] text-[#718094]">
+                              <p className="text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">
                                 {String(index + 1).padStart(2, "0")} / {section.section_name}
                               </p>
                               <p className="mt-1 font-serif text-[19px]">
@@ -1101,7 +1139,7 @@ function AdminDashboard({ user, onLogout }) {
                                   : "No content added yet."}
                               </p>
                             </div>
-                            <span className="shrink-0 font-serif text-xl text-[#4688BD] transition-transform group-hover:translate-x-1">
+                            <span className="shrink-0 font-serif text-xl text-[#304B8E] transition-transform group-hover:translate-x-1">
                               ↗
                             </span>
                           </div>
@@ -1109,8 +1147,8 @@ function AdminDashboard({ user, onLogout }) {
                       ))}
                     </div>
                   )}
-                  <button onClick={()=>setActivePage("profile")} className="mt-5 text-[12px] uppercase tracking-[0.17em] text-[#4688BD] hover:underline">Edit profile ↗</button>
-                  <div className="mt-12 border-t-2 border-[#263A56] pt-4"><p className="font-serif text-[24px] italic leading-[1.05]">Good work<br/>deserves a home.</p><p className="mt-3 text-[12px] uppercase tracking-[0.17em] text-[#718094]">A personal workspace</p></div>
+                  <button onClick={()=>setActivePage("profile")} className="mt-5 text-[12px] uppercase tracking-[0.17em] text-[#304B8E] hover:underline">Edit profile ↗</button>
+                  <div className="mt-12 border-t-2 border-[#263A56] pt-4"><p className="font-serif text-[24px] italic leading-[1.05]">Good work<br/>deserves a home.</p><p className="mt-3 text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">A personal workspace</p></div>
                 </div>
               </div>
             </section>
@@ -1119,43 +1157,43 @@ function AdminDashboard({ user, onLogout }) {
           {/* PROFILE EDITOR */}
           {activePage === "profile" && (
             <section className="pt-9 sm:pt-14">
-              <div className="mb-8 grid gap-4 border-b border-[#DDE2DF] pb-6 md:grid-cols-[1fr_220px] md:items-end"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#718094]">Personal details / Edit</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Your profile</h1></div><p className="max-w-[210px] text-[11px] leading-[1.7] text-[#718094]">Update the information that appears on your public profile.</p></div>
-              <form onSubmit={handleCreateSection} className="mb-8 grid gap-3 rounded-xl border border-[#DDE2DF] bg-white/70 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><div><label htmlFor="new-section-name" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Section name</label><input id="new-section-name" required maxLength={100} value={newSectionName} onChange={(e)=>setNewSectionName(e.target.value)} placeholder="e.g. Contact, Awards" className="min-h-10 w-full border-b border-[#D5E0E5] bg-transparent px-1 py-2 text-sm outline-none focus:border-[#4688BD]" /></div><div><label htmlFor="new-section-title" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Display title</label><input id="new-section-title" value={newSectionTitle} onChange={(e)=>setNewSectionTitle(e.target.value)} placeholder="Section heading" className="min-h-10 w-full border-b border-[#D5E0E5] bg-transparent px-1 py-2 text-sm outline-none focus:border-[#4688BD]" /></div><button type="submit" className="min-h-10 rounded-lg bg-[#4688BD] px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">Add section +</button></form>
-              {loadingProfile ? <p className="py-10 text-xs text-[#718094]">Loading profile...</p> : sections.length===0 ? <p className="py-10 font-serif text-2xl italic">No profile sections found.</p> : <div className="divide-y divide-[#DDE2DF]">{sections.map((section,index)=><article key={section.id} className="grid gap-5 py-7 md:grid-cols-[145px_minmax(0,1fr)] md:gap-10"><div><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Section / 0{index+1}</p><h2 className="mt-2 font-serif text-[25px] capitalize">{section.section_name}</h2><span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-[10px] uppercase tracking-[0.1em] ${section.status === "published" ? "bg-[#E2F1EC] text-[#2F6F68]" : "bg-[#F4EBDD] text-[#8C653A]"}`}>{section.status || "published"}</span></div><div className="space-y-4"><div><label className="mb-2 block text-[12px] uppercase tracking-[0.17em] text-[#718094]">Title</label><input value={section.title||""} onChange={e=>handleProfileChange(section.id,"title",e.target.value)} className="w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 font-serif text-xl outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[12px] uppercase tracking-[0.17em] text-[#718094]">Content editor</label><RichTextEditor value={section.content||""} onChange={(value)=>handleProfileChange(section.id,"content",value)} media={media} /></div><div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-[11px] uppercase tracking-[0.12em] text-[#718094]">Publication status<select value={section.status || "published"} onChange={(e)=>handleProfileChange(section.id,"status",e.target.value)} className="rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-[11px] text-[#263A56]"><option value="draft">Draft</option><option value="published">Published</option></select></label><div className="flex flex-wrap gap-2"><button type="button" onClick={()=>setPreviewTarget({kind:"section",title:section.title || section.section_name,content:section.content || "",status:section.status || "published"})} className="rounded-lg border border-[#D5E0E5] px-3 py-2 text-[11px] uppercase tracking-[0.12em]">Preview</button><button type="button" onClick={()=>handleDeleteSection(section)} className="rounded-lg border border-[#E5C9C2] px-3 py-2 text-[11px] uppercase tracking-[0.12em] text-[#A54F45]">Delete</button><button onClick={()=>handleSaveProfile(section)} disabled={savingId===section.id} className="rounded-lg bg-[#4688BD] px-4 py-2.5 text-[11px] uppercase tracking-[0.12em] text-white transition hover:bg-[#304B8E] disabled:opacity-50">{savingId===section.id?"Saving...":"Save changes ↗"}</button></div></div></div></article>)}</div>}
+              <div className="mb-8 grid gap-4 border-b border-[#DDE2DF] pb-6 md:grid-cols-[1fr_220px] md:items-end"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Personal details / Edit</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Your profile</h1></div><p className="max-w-[210px] text-[11px] leading-[1.7] text-[#596A7D]">Update the information that appears on your public profile.</p></div>
+              <form onSubmit={handleCreateSection} className="mb-8 grid gap-3 rounded-xl border border-[#DDE2DF] bg-white/70 p-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end"><div><label htmlFor="new-section-name" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Section name</label><input id="new-section-name" required maxLength={100} value={newSectionName} onChange={(e)=>setNewSectionName(e.target.value)} placeholder="e.g. Contact, Awards" className="min-h-10 w-full border-b border-[#D5E0E5] bg-transparent px-1 py-2 text-sm outline-none focus:border-[#4688BD]" /></div><div><label htmlFor="new-section-title" className="mb-1.5 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Display title</label><input id="new-section-title" value={newSectionTitle} onChange={(e)=>setNewSectionTitle(e.target.value)} placeholder="Section heading" className="min-h-10 w-full border-b border-[#D5E0E5] bg-transparent px-1 py-2 text-sm outline-none focus:border-[#4688BD]" /></div><button type="submit" className="min-h-10 rounded-lg bg-[#4688BD] px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">Add section +</button></form>
+              {loadingProfile ? <p className="py-10 text-xs text-[#596A7D]">Loading profile...</p> : sections.length===0 ? <p className="py-10 font-serif text-2xl italic">No profile sections found.</p> : <div className="divide-y divide-[#DDE2DF]">{sections.map((section,index)=><article key={section.id} className="grid gap-5 py-7 md:grid-cols-[145px_minmax(0,1fr)] md:gap-10"><div><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Section / 0{index+1}</p><h2 className="mt-2 font-serif text-[25px] capitalize">{section.section_name}</h2><span className={`mt-3 inline-flex rounded-full px-2.5 py-1 text-[10px] uppercase tracking-[0.1em] ${section.status === "published" ? "bg-[#E2F1EC] text-[#2F6F68]" : "bg-[#F4EBDD] text-[#8C653A]"}`}>{section.status || "published"}</span></div><div className="space-y-4"><div><label className="mb-2 block text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">Title</label><input value={section.title||""} onChange={e=>handleProfileChange(section.id,"title",e.target.value)} className="w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 font-serif text-xl outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[12px] uppercase tracking-[0.17em] text-[#596A7D]">Content editor</label><RichTextEditor value={section.content||""} onChange={(value)=>handleProfileChange(section.id,"content",value)} media={media} /></div><div className="flex flex-wrap items-center justify-between gap-3"><label className="flex items-center gap-2 text-[11px] uppercase tracking-[0.12em] text-[#596A7D]">Publication status<select value={section.status || "published"} onChange={(e)=>handleProfileChange(section.id,"status",e.target.value)} className="rounded-lg border border-[#DDE2DF] bg-white px-3 py-2 text-[11px] text-[#263A56]"><option value="draft">Draft</option><option value="published">Published</option></select></label><div className="flex flex-wrap gap-2"><button type="button" onClick={()=>setPreviewTarget({kind:"section",title:section.title || section.section_name,content:section.content || "",status:section.status || "published"})} className="rounded-lg border border-[#D5E0E5] px-3 py-2 text-[11px] uppercase tracking-[0.12em]">Preview</button><button type="button" onClick={()=>handleDeleteSection(section)} className="rounded-lg border border-[#E5C9C2] px-3 py-2 text-[11px] uppercase tracking-[0.12em] text-[#A54F45]">Delete</button><button onClick={()=>handleSaveProfile(section)} disabled={savingId===section.id} className="rounded-lg bg-[#4688BD] px-4 py-2.5 text-[11px] uppercase tracking-[0.12em] text-white transition hover:bg-[#304B8E] disabled:opacity-50">{savingId===section.id?"Saving...":"Save changes ↗"}</button></div></div></div></article>)}</div>}
             </section>
           )}
 
           {/* PROJECTS */}
           {activePage === "projects" && (
             <section className="pt-9 sm:pt-14">
-              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#718094]">Portfolio / Collection</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Your projects</h1></div><p className="max-w-[220px] text-[11px] leading-[1.7] text-[#718094]">A record of projects, experiments, and things made along the way.</p></div>
-              <form onSubmit={handleProjectSubmit} className="mb-9 grid gap-4 border-y border-[#DDE2DF] py-6 md:grid-cols-2 xl:grid-cols-[1fr_1.2fr_150px_1fr_auto] xl:items-end"><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Project title</label><input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Name this project" className="min-h-11 w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 font-serif text-lg outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Description</label><input value={description} onChange={e=>setDescription(e.target.value)} placeholder="A short description" className="min-h-11 w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 text-[12px] outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Status</label><select value={projectStatus} onChange={(e)=>setProjectStatus(e.target.value)} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 text-[12px]"><option value="draft">Draft</option><option value="published">Published</option></select></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#718094]">Project image</label><select value={projectImagePath} onChange={(e)=>setProjectImagePath(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-[#DDE2DF] bg-white px-2 text-[11px]"><option value="">No image</option>{media.map((item)=><option key={item.id} value={item.file_path}>{item.file_name}</option>)}</select></div><div className="flex gap-2"><button type="submit" className="min-h-11 rounded-lg bg-[#4688BD] px-4 py-3 text-[11px] uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">{editingId!==null?"Update ↗":"Add project ↗"}</button>{editingId!==null&&<button type="button" onClick={handleCancelEdit} className="min-h-11 rounded-lg border border-[#D5E0E5] px-3 py-3 text-[11px] uppercase tracking-[0.12em]">Cancel</button>}</div></form>
-              <div className="mb-4 flex items-center justify-between"><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">All projects / {projects.length}</p><span className="text-[11px] text-[#718094]">Latest first</span></div>
-              {loadingProjects?<p className="py-10 text-xs text-[#718094]">Loading projects...</p>:projects.length===0?<div className="border border-dashed border-[#DDE2DF] py-16 text-center"><p className="font-serif text-2xl italic">No projects yet.</p><p className="mt-2 text-[12px] text-[#718094]">Add the first one above.</p></div>:<div className="grid gap-px bg-[#DDE2DF] sm:grid-cols-2 xl:grid-cols-3">{projects.map((project,index)=><article key={project.id} className={`flex min-w-0 min-h-[250px] flex-col justify-between p-5 sm:p-6 ${index%3===0?"bg-[#E4F3F6]":index%3===1?"bg-[#F4F5ED]":"bg-[#F1F3EA]"}`}>
-                <div className="flex items-start justify-between gap-3"><span className="text-[11px] uppercase tracking-[0.15em] text-[#718094]">No. {String(index+1).padStart(2,"0")}</span><span className={`rounded-full px-2.5 py-1 text-[9px] uppercase tracking-[0.1em] ${project.status === "published" ? "bg-[#E2F1EC] text-[#2F6F68]" : "bg-[#F4EBDD] text-[#8C653A]"}`}>{project.status || "published"}</span></div>
-                {project.image_path && <img src={`http://localhost:8000/${project.image_path}`} alt={`${project.title} image`} className="mt-4 aspect-[16/9] w-full rounded-lg object-cover" />}
-                <div className="mt-5"><h2 className="break-words font-sans text-[22px] font-semibold leading-tight tracking-[-0.045em]">{project.title}</h2><p className="mt-3 max-w-[270px] text-[12px] leading-[1.6] text-[#586B7E]">{project.description||"No description added."}</p><div className="mt-6 flex flex-wrap gap-4 border-t border-[#D5E0E5] pt-3"><button onClick={()=>handleEditProject(project)} className="text-[11px] uppercase tracking-[0.14em] text-[#4688BD] hover:underline">Edit</button><button onClick={()=>setPreviewTarget({kind:"project",title:project.title,content:project.description||"",image_path:project.image_path,status:project.status||"published"})} className="text-[11px] uppercase tracking-[0.14em] text-[#4688BD] hover:underline">Preview</button><button onClick={()=>handleDeleteProject(project)} className="text-[11px] uppercase tracking-[0.14em] text-[#A54F45] hover:underline">Delete</button></div></div></article>)}</div>}
+              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Portfolio / Collection</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Your projects</h1></div><p className="max-w-[220px] text-[11px] leading-[1.7] text-[#596A7D]">A record of projects, experiments, and things made along the way.</p></div>
+              <form onSubmit={handleProjectSubmit} className="mb-9 grid gap-4 border-y border-[#DDE2DF] py-6 md:grid-cols-2 xl:grid-cols-[1fr_1.2fr_150px_1fr_auto] xl:items-end"><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Project title</label><input required maxLength={180} value={title} onChange={e=>setTitle(e.target.value)} placeholder="Name this project" className="min-h-11 w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 font-serif text-lg outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Description</label><input value={description} onChange={e=>setDescription(e.target.value)} placeholder="A short description" className="min-h-11 w-full border-b border-[#D5E0E5] bg-transparent px-0 py-3 text-[12px] outline-none focus:border-[#4688BD]"/></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Status</label><select value={projectStatus} onChange={(e)=>setProjectStatus(e.target.value)} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 text-[12px]"><option value="draft">Draft</option><option value="published">Published</option></select></div><div><label className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Project image</label><select value={projectImagePath} onChange={(e)=>setProjectImagePath(e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-[#DDE2DF] bg-white px-2 text-[11px]"><option value="">No image</option>{media.map((item)=><option key={item.id} value={item.file_path}>{item.file_name}</option>)}</select></div><div className="flex gap-2"><button type="submit" className="min-h-11 rounded-lg bg-[#4688BD] px-4 py-3 text-[11px] uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">{editingId!==null?"Update ↗":"Add project ↗"}</button>{editingId!==null&&<button type="button" onClick={handleCancelEdit} className="min-h-11 rounded-lg border border-[#D5E0E5] px-3 py-3 text-[11px] uppercase tracking-[0.12em]">Cancel</button>}</div></form>
+              <div className="mb-4 flex items-center justify-between"><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">All projects / {projects.length}</p><span className="text-[11px] text-[#596A7D]">Latest first</span></div>
+              {loadingProjects?<p className="py-10 text-xs text-[#596A7D]">Loading projects...</p>:projects.length===0?<div className="border border-dashed border-[#DDE2DF] py-16 text-center"><p className="font-serif text-2xl italic">No projects yet.</p><p className="mt-2 text-[12px] text-[#596A7D]">Add the first one above.</p></div>:<div className="grid gap-px bg-[#DDE2DF] sm:grid-cols-2 xl:grid-cols-3">{projects.map((project,index)=><article key={project.id} className={`flex min-w-0 min-h-[250px] flex-col justify-between p-5 sm:p-6 ${index%3===0?"bg-[#E4F3F6]":index%3===1?"bg-[#F4F5ED]":"bg-[#F1F3EA]"}`}>
+                <div className="flex items-start justify-between gap-3"><span className="text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">No. {String(index+1).padStart(2,"0")}</span><span className={`rounded-full px-2.5 py-1 text-[9px] uppercase tracking-[0.1em] ${project.status === "published" ? "bg-[#E2F1EC] text-[#2F6F68]" : "bg-[#F4EBDD] text-[#8C653A]"}`}>{project.status || "published"}</span></div>
+                {project.image_path && <img src={assetUrl(project.image_path)} alt={`${project.title} image`} className="mt-4 aspect-[16/9] w-full rounded-lg object-cover" />}
+                <div className="mt-5"><h2 className="break-words font-sans text-[22px] font-semibold leading-tight tracking-[-0.045em]">{project.title}</h2><p className="mt-3 max-w-[270px] text-[12px] leading-[1.6] text-[#586B7E]">{project.description||"No description added."}</p><div className="mt-6 flex flex-wrap gap-4 border-t border-[#D5E0E5] pt-3"><button onClick={()=>handleEditProject(project)} className="text-[11px] uppercase tracking-[0.14em] text-[#304B8E] hover:underline">Edit</button><button onClick={()=>setPreviewTarget({kind:"project",title:project.title,content:project.description||"",image_path:project.image_path,status:project.status||"published"})} className="text-[11px] uppercase tracking-[0.14em] text-[#304B8E] hover:underline">Preview</button><button onClick={()=>handleDeleteProject(project)} className="text-[11px] uppercase tracking-[0.14em] text-[#A54F45] hover:underline">Delete</button></div></div></article>)}</div>}
             </section>
           )}
 
           {/* MEDIA */}
           {activePage === "media" && (
             <section className="pt-9 sm:pt-14">
-              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#718094]">Visual assets / Archive</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Media library</h1></div><p className="max-w-[220px] text-[11px] leading-[1.7] text-[#718094]">Images uploaded to your local media collection.</p></div>
-              <form onSubmit={handleUploadMedia} className="mb-9 flex flex-col gap-5 border-y border-[#DDE2DF] py-6 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-[12px] uppercase tracking-[0.19em] text-[#718094]">Add to archive</p><p className="mt-2 font-serif text-2xl">Choose an image file</p><p className="mt-1 text-[11px] text-[#718094]">JPG / PNG / WEBP / GIF · Maximum 5 MB</p></div><div className="flex flex-wrap items-center gap-2"><label className="max-w-[230px] cursor-pointer truncate border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.13em] hover:border-[#4688BD]">{selectedFile?selectedFile.name:"Browse files +"}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={e=>setSelectedFile(e.target.files?.[0]||null)}/></label><button type="submit" disabled={!selectedFile||uploading} className="bg-[#4688BD] px-5 py-3 text-[12px] uppercase tracking-[0.17em] text-[#F8F8F1] hover:bg-[#304B8E] disabled:opacity-40">{uploading?"Uploading...":"Upload ↗"}</button></div></form>
-              <div className="mb-4 flex items-center justify-between"><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Files / {media.length}</p><span className="text-[11px] text-[#718094]">Local storage</span></div>
-              {loadingMedia?<p className="py-10 text-xs text-[#718094]">Loading media...</p>:media.length===0?<div className="border border-dashed border-[#DDE2DF] py-16 text-center"><p className="font-serif text-2xl italic">The archive is empty.</p><p className="mt-2 text-[12px] text-[#718094]">Choose an image to add the first entry.</p></div>:<div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 xl:grid-cols-4">{media.map((item,index)=><article key={item.id} className="group"><div className="relative aspect-[4/5] overflow-hidden bg-[#E6F3F6]"><img src={`http://localhost:8000/${item.file_path}`} alt={item.file_name} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"/><div className="absolute inset-x-2 top-2 flex flex-wrap justify-between gap-1"><button onClick={()=>handleSetProfilePhoto(item.id)} disabled={Number(item.is_profile_photo)===1} className="bg-[#4688BD] px-2.5 py-2 text-[10px] uppercase tracking-[0.1em] text-white disabled:bg-[#2F6F68]">{Number(item.is_profile_photo)===1?"Profile photo ✓":"Set profile"}</button><button onClick={()=>setMediaDeleteTarget(item)} className="bg-[#263A56] px-2.5 py-2 text-[10px] uppercase tracking-[0.1em] text-white">Remove</button></div><span className="absolute bottom-2 left-2 bg-[#F8F8F1] px-2 py-1 text-[12px] uppercase tracking-[0.12em] text-[#263A56]">Fig. {String(index+1).padStart(2,"0")}</span></div><div className="mt-2 flex items-start justify-between gap-2"><p className="truncate text-[12px] text-[#586B7E]">{item.file_name}</p><span className="font-serif text-[11px] italic text-[#718094]">{String(index+1).padStart(2,"0")}</span></div></article>)}</div>}
+              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Visual assets / Archive</p><h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Media library</h1></div><p className="max-w-[220px] text-[11px] leading-[1.7] text-[#596A7D]">Images uploaded to your local media collection.</p></div>
+              <form onSubmit={handleUploadMedia} className="mb-9 flex flex-col gap-5 border-y border-[#DDE2DF] py-6 sm:flex-row sm:items-center sm:justify-between"><div><p className="text-[12px] uppercase tracking-[0.19em] text-[#596A7D]">Add to archive</p><p className="mt-2 font-serif text-2xl">Choose an image file</p><p className="mt-1 text-[11px] text-[#596A7D]">JPG / PNG / WEBP / GIF · Maximum 5 MB</p></div><div className="flex flex-wrap items-center gap-2"><label className="max-w-[230px] cursor-pointer truncate border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.13em] hover:border-[#4688BD]">{selectedFile?selectedFile.name:"Browse files +"}<input type="file" accept="image/jpeg,image/png,image/webp,image/gif" className="hidden" onChange={e=>setSelectedFile(e.target.files?.[0]||null)}/></label><button type="submit" disabled={!selectedFile||uploading} className="bg-[#4688BD] px-5 py-3 text-[12px] uppercase tracking-[0.17em] text-[#F8F8F1] hover:bg-[#304B8E] disabled:opacity-40">{uploading?"Uploading...":"Upload ↗"}</button></div></form>
+              <div className="mb-4 flex items-center justify-between"><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Files / {media.length}</p><span className="text-[11px] text-[#596A7D]">Local storage</span></div>
+              {loadingMedia?<p className="py-10 text-xs text-[#596A7D]">Loading media...</p>:media.length===0?<div className="border border-dashed border-[#DDE2DF] py-16 text-center"><p className="font-serif text-2xl italic">The archive is empty.</p><p className="mt-2 text-[12px] text-[#596A7D]">Choose an image to add the first entry.</p></div>:<div className="grid grid-cols-2 gap-x-4 gap-y-7 sm:grid-cols-3 xl:grid-cols-4">{media.map((item,index)=><article key={item.id} className="group"><div className="relative aspect-[4/5] overflow-hidden bg-[#E6F3F6]"><img src={assetUrl(item.file_path)} alt={item.file_name} className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"/><div className="absolute inset-x-2 top-2 flex flex-wrap justify-between gap-1"><button onClick={()=>handleSetProfilePhoto(item.id)} disabled={Number(item.is_profile_photo)===1} className="bg-[#4688BD] px-2.5 py-2 text-[10px] uppercase tracking-[0.1em] text-white disabled:bg-[#2F6F68]">{Number(item.is_profile_photo)===1?"Profile photo ✓":"Set profile"}</button><button onClick={()=>setMediaDeleteTarget(item)} className="bg-[#263A56] px-2.5 py-2 text-[10px] uppercase tracking-[0.1em] text-white">Remove</button></div><span className="absolute bottom-2 left-2 bg-[#F8F8F1] px-2 py-1 text-[12px] uppercase tracking-[0.12em] text-[#263A56]">Fig. {String(index+1).padStart(2,"0")}</span></div><div className="mt-2 flex items-start justify-between gap-2"><p className="truncate text-[12px] text-[#586B7E]">{item.file_name}</p><span className="font-serif text-[11px] italic text-[#596A7D]">{String(index+1).padStart(2,"0")}</span></div></article>)}</div>}
             </section>
           )}
 
           {activePage === "inbox" && (
             <section className="pt-9 sm:pt-14">
-              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#718094]">Visitor contact / Inbox</p><h1 className="mt-4 font-sans text-[clamp(30px,4vw,44px)] font-medium leading-[1.04] tracking-[-0.045em]">Messages received</h1></div><p className="text-[12px] text-[#718094]">{messages.filter((item) => Number(item.is_read) === 0).length} unread</p></div>
-              {loadingMessages ? <p className="py-10 text-sm text-[#718094]">Loading messages…</p> : messages.length === 0 ? <div className="rounded-xl border border-dashed border-[#DDE2DF] px-5 py-16 text-center"><p className="font-serif text-2xl italic">Your inbox is quiet.</p><p className="mt-2 text-[12px] text-[#718094]">Messages submitted through the public contact form will appear here.</p></div> : <div className="space-y-3">{messages.map((item) => <article key={item.id} className={`rounded-xl border p-4 sm:p-5 ${Number(item.is_read) === 0 ? "border-[#BBD7E6] bg-[#F0F7F8]" : "border-[#DDE2DF] bg-white/80"}`}><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="break-words font-serif text-xl">{item.subject}</h2>{Number(item.is_read) === 0 && <span className="rounded-full bg-[#D9EEF4] px-2 py-1 text-[9px] uppercase tracking-[0.1em] text-[#304B8E]">New</span>}</div><p className="mt-1 break-words text-[12px] text-[#586B7E]">{item.name} · <a href={`mailto:${item.email}`} className="text-[#4688BD] underline">{item.email}</a></p></div><time className="text-[10px] text-[#718094]">{item.created_at || ""}</time></div><p className="mt-4 whitespace-pre-line break-words text-[13px] leading-6 text-[#344B62]">{item.message}</p><div className="mt-4 flex flex-wrap gap-3 border-t border-[#DDE2DF] pt-3"><a href={`mailto:${encodeURIComponent(item.email)}?subject=${encodeURIComponent(`Re: ${item.subject}`)}`} className="text-[11px] uppercase tracking-[0.12em] text-[#4688BD] hover:underline">Reply by email ↗</a>{Number(item.is_read) === 0 && <button onClick={() => handleMarkMessageRead(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#4688BD] hover:underline">Mark as read</button>}<button onClick={() => handleDeleteMessage(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#A54F45] hover:underline">Delete</button></div></article>)}</div>}
+              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Visitor contact / Inbox</p><h1 className="mt-4 font-sans text-[clamp(30px,4vw,44px)] font-medium leading-[1.04] tracking-[-0.045em]">Messages received</h1></div><p className="text-[12px] text-[#596A7D]">{messages.filter((item) => Number(item.is_read) === 0).length} unread</p></div>
+              {loadingMessages ? <p className="py-10 text-sm text-[#596A7D]">Loading messages…</p> : messages.length === 0 ? <div className="rounded-xl border border-dashed border-[#DDE2DF] px-5 py-16 text-center"><p className="font-serif text-2xl italic">Your inbox is quiet.</p><p className="mt-2 text-[12px] text-[#596A7D]">Messages submitted through the public contact form will appear here.</p></div> : <div className="space-y-3">{messages.map((item) => <article key={item.id} className={`rounded-xl border p-4 sm:p-5 ${Number(item.is_read) === 0 ? "border-[#BBD7E6] bg-[#F0F7F8]" : "border-[#DDE2DF] bg-white/80"}`}><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="break-words font-serif text-xl">{item.subject}</h2>{Number(item.is_read) === 0 && <span className="rounded-full bg-[#D9EEF4] px-2 py-1 text-[9px] uppercase tracking-[0.1em] text-[#304B8E]">New</span>}</div><p className="mt-1 break-words text-[12px] text-[#586B7E]">{item.name} · <a href={`mailto:${item.email}`} className="text-[#304B8E] underline">{item.email}</a></p></div><time className="text-[10px] text-[#596A7D]">{item.created_at || ""}</time></div><p className="mt-4 whitespace-pre-line break-words text-[13px] leading-6 text-[#344B62]">{item.message}</p><div className="mt-4 flex flex-wrap gap-3 border-t border-[#DDE2DF] pt-3"><a href={`mailto:${encodeURIComponent(item.email)}?subject=${encodeURIComponent(`Re: ${item.subject}`)}`} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Reply by email ↗</a>{Number(item.is_read) === 0 && <button onClick={() => handleMarkMessageRead(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Mark as read</button>}<button onClick={() => handleDeleteMessage(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#A54F45] hover:underline">Delete</button></div></article>)}</div>}
             </section>
           )}
 
-          <footer className="mt-12 flex flex-wrap justify-between gap-3 border-t border-[#DDE2DF] pt-4 text-[11px] uppercase tracking-[0.12em] text-[#718094]"><span>ProfiCMS™ / Personal content manager</span><span>Made to keep things in order · 2026</span></footer>
+          <footer className="mt-12 flex flex-wrap justify-between gap-3 border-t border-[#DDE2DF] pt-4 text-[11px] uppercase tracking-[0.12em] text-[#596A7D]"><span>ProfiCMS™ / Personal content manager</span><span>Made to keep things in order · 2026</span></footer>
         </main>
       </div>
 
@@ -1163,9 +1201,9 @@ function AdminDashboard({ user, onLogout }) {
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-[#172D50]/55 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmAction(null); }}>
           <div role="alertdialog" aria-modal="true" aria-labelledby="app-confirm-title" className="w-full max-w-md rounded-2xl border border-[#DDE2DF] bg-[#FCFCF7] p-5 shadow-[0_24px_80px_rgba(23,45,80,.24)] sm:p-7">
             <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#F8ECE8] text-lg text-[#A65A4D]">!</div>
-            <p className="mt-5 text-[10px] uppercase tracking-[0.2em] text-[#718094]">{confirmAction.eyebrow}</p>
+            <p className="mt-5 text-[10px] uppercase tracking-[0.2em] text-[#596A7D]">{confirmAction.eyebrow}</p>
             <h3 id="app-confirm-title" className="mt-2 text-xl font-semibold tracking-[-0.03em] text-[#263A56]">{confirmAction.title}</h3>
-            <p className="mt-2 text-[12px] leading-6 text-[#718094]">{confirmAction.description}</p>
+            <p className="mt-2 text-[12px] leading-6 text-[#596A7D]">{confirmAction.description}</p>
             <div className="mt-6 flex flex-col-reverse gap-2 border-t border-[#DDE2DF] pt-4 sm:flex-row sm:justify-end">
               <button type="button" onClick={() => setConfirmAction(null)} className="rounded-lg border border-[#D5E0E5] px-4 py-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#586B7E] transition hover:bg-[#F2F5F3]">Cancel</button>
               <button type="button" onClick={async () => { const action = confirmAction; setConfirmAction(null); await action?.onConfirm?.(); }} className="rounded-lg bg-[#304B8E] px-5 py-2.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-[#263A56]">{confirmAction.confirmLabel || "Confirm"}</button>
@@ -1174,13 +1212,13 @@ function AdminDashboard({ user, onLogout }) {
         </div>
       )}
 
-      {previewTarget && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-[#172D50]/65 p-4" onClick={() => setPreviewTarget(null)}><div role="dialog" aria-modal="true" aria-labelledby="preview-title" className="my-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#DDE2DF] bg-[#FCFCF7] p-5 shadow-2xl sm:p-7" onClick={(e) => e.stopPropagation()}><div className="flex items-start justify-between gap-4 border-b border-[#DDE2DF] pb-4"><div><p className="text-[10px] uppercase tracking-[0.18em] text-[#718094]">Preview / {previewTarget.status}</p><h2 id="preview-title" className="mt-2 font-serif text-2xl">{previewTarget.title}</h2></div><button type="button" onClick={() => setPreviewTarget(null)} className="rounded-lg border border-[#DDE2DF] px-3 py-2 text-sm" aria-label="Close preview">×</button></div>{previewTarget.kind === "project" && previewTarget.image_path && <img src={`http://localhost:8000/${previewTarget.image_path}`} alt="Project preview" className="mt-5 aspect-[16/9] w-full rounded-lg object-cover"/>}{previewTarget.kind === "section" ? <RichContent content={previewTarget.content} className="proficms-rich-content mt-5 text-[13px] leading-7 text-[#344B62]"/> : <p className="mt-5 whitespace-pre-line text-[13px] leading-7 text-[#344B62]">{previewTarget.content}</p>}<div className="mt-7 flex justify-end"><button type="button" onClick={() => setPreviewTarget(null)} className="rounded-lg bg-[#4688BD] px-5 py-2.5 text-[11px] uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">Close preview</button></div></div></div>}
+      {previewTarget && <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-[#172D50]/65 p-4" onClick={() => setPreviewTarget(null)}><div role="dialog" aria-modal="true" aria-labelledby="preview-title" className="my-auto max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-[#DDE2DF] bg-[#FCFCF7] p-5 shadow-2xl sm:p-7" onClick={(e) => e.stopPropagation()}><div className="flex items-start justify-between gap-4 border-b border-[#DDE2DF] pb-4"><div><p className="text-[10px] uppercase tracking-[0.18em] text-[#596A7D]">Preview / {previewTarget.status}</p><h2 id="preview-title" className="mt-2 font-serif text-2xl">{previewTarget.title}</h2></div><button type="button" onClick={() => setPreviewTarget(null)} className="rounded-lg border border-[#DDE2DF] px-3 py-2 text-sm" aria-label="Close preview">×</button></div>{previewTarget.kind === "project" && previewTarget.image_path && <img src={assetUrl(previewTarget.image_path)} alt="Project preview" className="mt-5 aspect-[16/9] w-full rounded-lg object-cover"/>}{previewTarget.kind === "section" ? <RichContent content={previewTarget.content} className="proficms-rich-content mt-5 text-[13px] leading-7 text-[#344B62]"/> : <p className="mt-5 whitespace-pre-line text-[13px] leading-7 text-[#344B62]">{previewTarget.content}</p>}<div className="mt-7 flex justify-end"><button type="button" onClick={() => setPreviewTarget(null)} className="rounded-lg bg-[#4688BD] px-5 py-2.5 text-[11px] uppercase tracking-[0.12em] text-white hover:bg-[#304B8E]">Close preview</button></div></div></div>}
 
       {/* PROJECT DELETE */}
-      {deleteTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172D50]/65 p-4" onClick={()=>!deleting&&setDeleteTarget(null)}><div role="dialog" aria-modal="true" className="w-full max-w-md border-t-4 border-[#263A56] bg-[#F8F8F1] p-7 shadow-2xl" onClick={e=>e.stopPropagation()}><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Confirm / Project removal</p><h3 className="mt-5 font-sans text-2xl font-black uppercase leading-none tracking-[-0.06em]">Remove this<br/>project?</h3><p className="mt-4 text-[11px] leading-6 text-[#718094]">This will permanently remove <strong className="text-[#263A56]">{deleteTarget.title}</strong> from your collection.</p><div className="mt-8 flex gap-2"><button disabled={deleting} onClick={()=>setDeleteTarget(null)} className="flex-1 border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.14em]">Keep project</button><button disabled={deleting} onClick={confirmDeleteProject} className="flex-1 bg-[#4688BD] px-4 py-3 text-[12px] uppercase tracking-[0.14em] text-white">{deleting?"Removing...":"Remove project"}</button></div></div></div>}
+      {deleteTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172D50]/65 p-4" onClick={()=>!deleting&&setDeleteTarget(null)}><div role="dialog" aria-modal="true" className="w-full max-w-md border-t-4 border-[#263A56] bg-[#F8F8F1] p-7 shadow-2xl" onClick={e=>e.stopPropagation()}><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Confirm / Project removal</p><h3 className="mt-5 font-sans text-2xl font-black uppercase leading-none tracking-[-0.06em]">Remove this<br/>project?</h3><p className="mt-4 text-[11px] leading-6 text-[#596A7D]">This will permanently remove <strong className="text-[#263A56]">{deleteTarget.title}</strong> from your collection.</p><div className="mt-8 flex gap-2"><button disabled={deleting} onClick={()=>setDeleteTarget(null)} className="flex-1 border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.14em]">Keep project</button><button disabled={deleting} onClick={confirmDeleteProject} className="flex-1 bg-[#4688BD] px-4 py-3 text-[12px] uppercase tracking-[0.14em] text-white">{deleting?"Removing...":"Remove project"}</button></div></div></div>}
 
       {/* MEDIA DELETE */}
-      {mediaDeleteTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172D50]/65 p-4" onClick={()=>!deletingMedia&&setMediaDeleteTarget(null)}><div role="dialog" aria-modal="true" className="w-full max-w-md border-t-4 border-[#263A56] bg-[#F8F8F1] p-7 shadow-2xl" onClick={e=>e.stopPropagation()}><p className="text-[12px] uppercase tracking-[0.2em] text-[#718094]">Confirm / Media removal</p><h3 className="mt-5 font-sans text-2xl font-black uppercase leading-none tracking-[-0.06em]">Remove this<br/>image?</h3><p className="mt-4 text-[11px] leading-6 text-[#718094]">The image and its file on the server will be deleted.</p><p className="mt-4 truncate border-l-2 border-[#4688BD] bg-[#E6F3F6] px-4 py-3 text-[12px]">{mediaDeleteTarget.file_name}</p><div className="mt-8 flex gap-2"><button disabled={deletingMedia} onClick={()=>setMediaDeleteTarget(null)} className="flex-1 border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.14em]">Keep image</button><button disabled={deletingMedia} onClick={confirmDeleteMedia} className="flex-1 bg-[#4688BD] px-4 py-3 text-[12px] uppercase tracking-[0.14em] text-white">{deletingMedia?"Removing...":"Remove image"}</button></div></div></div>}
+      {mediaDeleteTarget && <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#172D50]/65 p-4" onClick={()=>!deletingMedia&&setMediaDeleteTarget(null)}><div role="dialog" aria-modal="true" className="w-full max-w-md border-t-4 border-[#263A56] bg-[#F8F8F1] p-7 shadow-2xl" onClick={e=>e.stopPropagation()}><p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Confirm / Media removal</p><h3 className="mt-5 font-sans text-2xl font-black uppercase leading-none tracking-[-0.06em]">Remove this<br/>image?</h3><p className="mt-4 text-[11px] leading-6 text-[#596A7D]">The image and its file on the server will be deleted.</p><p className="mt-4 truncate border-l-2 border-[#4688BD] bg-[#E6F3F6] px-4 py-3 text-[12px]">{mediaDeleteTarget.file_name}</p><div className="mt-8 flex gap-2"><button disabled={deletingMedia} onClick={()=>setMediaDeleteTarget(null)} className="flex-1 border border-[#D5E0E5] px-4 py-3 text-[12px] uppercase tracking-[0.14em]">Keep image</button><button disabled={deletingMedia} onClick={confirmDeleteMedia} className="flex-1 bg-[#4688BD] px-4 py-3 text-[12px] uppercase tracking-[0.14em] text-white">{deletingMedia?"Removing...":"Remove image"}</button></div></div></div>}
 
       {/* TOAST */}
       {toast && <div className="fixed bottom-4 right-4 z-[70] w-[calc(100%-32px)] max-w-sm border border-[#D5E0E5] bg-[#263A56] p-4 text-[#F8F8F1] shadow-2xl" role="status"><div className="flex items-start gap-3"><span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${toast.type==="success"?"bg-[#4688BD]":toast.type==="warning"?"bg-[#C39A60]":"bg-[#C17C67]"}`}/><div className="min-w-0 flex-1"><p className="text-[12px] uppercase tracking-[0.18em] text-[#B7DDE5]">{toast.type==="success"?"Saved":toast.type==="warning"?"Check this":"Something went wrong"}</p><p className="mt-1 text-[11px] leading-5">{toast.message}</p></div><button onClick={()=>setToast(null)} className="text-sm text-[#B7DDE5]">×</button></div></div>}
@@ -1274,7 +1312,7 @@ function App() {
         <div className="w-full max-w-md rounded-2xl border border-[#DDE2DF] bg-[#FCFCF7]/95 p-7 shadow-[0_18px_55px_rgba(48,75,142,0.08)] sm:p-9">
           <div className="flex items-center gap-3">
             <img src="/proficms-logo-mark.png" alt="" aria-hidden="true" className="h-11 w-11 shrink-0 object-contain" />
-            <div><p className="text-[15px] font-semibold tracking-[-0.03em]">ProfiCMS<sup className="ml-0.5 align-super text-[8px] font-semibold tracking-normal text-[#4688BD]">™</sup></p><p className="text-[11px] text-[#718094]">Personal content manager</p></div>
+            <div><p className="text-[15px] font-semibold tracking-[-0.03em]">ProfiCMS<sup className="ml-0.5 align-super text-[8px] font-semibold tracking-normal text-[#4688BD]">™</sup></p><p className="text-[11px] text-[#596A7D]">Personal content manager</p></div>
           </div>
           <div className="mt-8 flex items-center gap-3 text-[13px] text-[#586B7E]" role="status" aria-live="polite">
             <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#D5E0E5] border-t-[#4688BD]" />Checking your secure session...
@@ -1322,9 +1360,9 @@ function App() {
 
           <section className="proficms-login-form flex items-center bg-[#FCFCF7] px-6 py-7 sm:px-10 sm:py-9 md:px-12 md:py-10">
             <div className="mx-auto w-full max-w-[370px]">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#4688BD]">Admin sign in</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-[#304B8E]">Admin sign in</p>
               <h2 className="mt-2 text-[26px] font-semibold tracking-[-0.04em] text-[#263A56] sm:text-[28px]">Welcome back</h2>
-              <p className="mt-2 text-[13px] leading-6 text-[#718094]">Sign in to continue to your workspace.</p>
+              <p className="mt-2 text-[13px] leading-6 text-[#586B7E]">Sign in to continue to your workspace.</p>
 
               <form onSubmit={handleLogin} className="mt-7 space-y-4" aria-label="Admin login">
                 <div>
@@ -1341,7 +1379,7 @@ function App() {
                     onChange={(event) => { setUsername(event.target.value); if (loginError) setLoginError(""); }}
                     aria-invalid={Boolean(loginError)}
                     aria-describedby={loginError ? "login-error" : undefined}
-                    className="min-h-[50px] w-full rounded-xl border border-[#D5E0E5] bg-white px-4 py-3 text-[14px] text-[#263A56] outline-none transition placeholder:text-[#98A4AF] hover:border-[#AFC7D6] focus:border-[#4688BD] focus:ring-4 focus:ring-[#83D7EA]/25"
+                    className="min-h-[50px] w-full rounded-xl border border-[#D5E0E5] bg-white px-4 py-3 text-[14px] text-[#263A56] outline-none transition placeholder:text-[#586B7E] hover:border-[#AFC7D6] focus:border-[#4688BD] focus:ring-4 focus:ring-[#83D7EA]/25"
                     placeholder="Enter your username"
                   />
                 </div>
@@ -1359,13 +1397,13 @@ function App() {
                       onChange={(event) => { setPassword(event.target.value); if (loginError) setLoginError(""); }}
                       aria-invalid={Boolean(loginError)}
                       aria-describedby={loginError ? "login-error" : undefined}
-                      className="min-h-[50px] w-full rounded-xl border border-[#D5E0E5] bg-white py-3 pl-4 pr-20 text-[14px] text-[#263A56] outline-none transition placeholder:text-[#98A4AF] hover:border-[#AFC7D6] focus:border-[#4688BD] focus:ring-4 focus:ring-[#83D7EA]/25"
+                      className="min-h-[50px] w-full rounded-xl border border-[#D5E0E5] bg-white py-3 pl-4 pr-20 text-[14px] text-[#263A56] outline-none transition placeholder:text-[#586B7E] hover:border-[#AFC7D6] focus:border-[#4688BD] focus:ring-4 focus:ring-[#83D7EA]/25"
                       placeholder="Enter your password"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((visible) => !visible)}
-                      className="absolute inset-y-0 right-2 my-auto min-h-9 rounded-lg px-2.5 text-[11px] font-semibold text-[#4688BD] transition hover:bg-[#EAF5F7] hover:text-[#304B8E] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4688BD]"
+                      className="absolute inset-y-0 right-2 my-auto min-h-9 rounded-lg px-2.5 text-[11px] font-semibold text-[#304B8E] transition hover:bg-[#EAF5F7] hover:text-[#263A56] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#304B8E]"
                       aria-label={showPassword ? "Hide password" : "Show password"}
                       aria-pressed={showPassword}
                     >
@@ -1381,16 +1419,16 @@ function App() {
                   </div>
                 )}
 
-                <button type="submit" disabled={loginLoading || !username.trim() || !password} className="group flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#4688BD] px-5 py-3 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(70,136,189,.18)] transition duration-200 hover:bg-[#304B8E] hover:shadow-[0_8px_20px_rgba(48,75,142,.19)] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#83D7EA]/45 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none">
+                <button type="submit" disabled={loginLoading || !username.trim() || !password} className="group flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-[#304B8E] px-5 py-3 text-[13px] font-semibold text-white shadow-[0_6px_16px_rgba(70,136,189,.18)] transition duration-200 hover:bg-[#263A56] hover:shadow-[0_8px_20px_rgba(48,75,142,.19)] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#83D7EA]/45 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none">
                   {loginLoading ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/35 border-t-white"/>Signing in...</> : <>Sign in to workspace <span className="transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span></>}
                 </button>
               </form>
 
               <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#E4E8E3] pt-5">
-                <span className="text-[11px] text-[#8995A2]">Just visiting?</span>
-                <a href="/portfolio" className="inline-flex min-h-9 items-center rounded-lg text-[12px] font-semibold text-[#4688BD] underline-offset-4 transition hover:text-[#304B8E] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4688BD]">View public portfolio <span className="ml-1" aria-hidden="true">↗</span></a>
+                <span className="text-[11px] text-[#586B7E]">Just visiting?</span>
+                <a href="/portfolio" className="inline-flex min-h-9 items-center rounded-lg text-[12px] font-semibold text-[#263A56] underline-offset-4 transition hover:text-[#304B8E] hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[#304B8E]">View public portfolio <span className="ml-1" aria-hidden="true">↗</span></a>
               </div>
-              <p className="mt-4 text-center text-[10px] tracking-[0.02em] text-[#A0A9B2]">Secure access · Private admin workspace</p>
+              <p className="mt-4 text-center text-[10px] tracking-[0.02em] text-[#586B7E]">Secure access · Private admin workspace</p>
             </div>
           </section>
         </div>

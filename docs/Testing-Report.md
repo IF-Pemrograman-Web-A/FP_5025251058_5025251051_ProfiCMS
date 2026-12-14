@@ -1,92 +1,102 @@
 # Testing Report — ProfiCMS
 
-## Tujuan
+**Recorded date:** 14 December 2026
+**Production URL:** <https://proficms.site.je>
 
-Mencatat pengujian manual yang dilaporkan selama pengembangan dan menyediakan rencana pengujian yang dapat diulang. Dokumen ini membedakan hasil manual yang telah dikonfirmasi dengan pengujian otomatis atau kriteria yang belum diverifikasi.
+## 1. Environment
 
-## Lingkungan development
+| Component | Version / URL |
+|---|---|
+| OS | Windows 11 (development workstation) |
+| Frontend | React 19, Vite 8.4.2, Tailwind CSS 4 |
+| PHP | 8.2.12 on local XAMPP |
+| Database | MariaDB 10.4.32 on local XAMPP; MySQL-compatible managed DB on hosting |
+| Node.js | 26.13.0 |
+| npm | 11.20.0 |
+| Frontend local | `http://localhost:5173` |
+| Backend local | `http://localhost:8000` |
+| Production | `https://proficms.site.je` |
 
-- OS: Windows
-- Frontend: React + Vite + Tailwind CSS
-- Backend: PHP 8.2.12
-- Database: MariaDB 10.4.32
-- Node.js: 26.13.0
-- npm: 11.20.0
-- Vite build yang terlihat pada terminal: 8.4.2
-- Frontend URL: `http://localhost:5173`
-- Backend URL: `http://localhost:8000`
+## 2. Manual functional testing
 
-## Hasil pengujian manual yang dilaporkan
+The owner reported that the following production flows were tested successfully in the browser:
 
-| ID | Area | Hasil yang dilaporkan | Jenis bukti |
-|---|---|---|---|
-| M-01 | Koneksi PHP ke database | Berhasil | Browser `test.php` |
-| M-02 | Login admin | Berhasil | Uji langsung pengguna |
-| M-03 | Dashboard dan logout | Berhasil | Uji langsung pengguna |
-| M-04 | CRUD data dashboard | Berhasil | Uji langsung pengguna |
-| M-05 | Public profile | Berhasil dibuka | Uji langsung pengguna |
-| M-06 | Tampilan mobile | Tidak ditemukan masalah pada halaman yang diuji | Screenshot dan konfirmasi pengguna |
-| M-07 | Vite production build setelah T1 feature update | Berhasil, 16 modules transformed | Screenshot terminal; ulangi setelah perubahan terakhir |
-| M-08 | API write tanpa sesi | Endpoint terpilih mengembalikan HTTP 401 | Uji PowerShell |
-| M-09 | Rich-text editor | Bold/list/link/image diuji tanpa error | Konfirmasi pengguna |
-| M-10 | Draft/published dan preview | Berhasil diuji | Konfirmasi pengguna |
-| M-11 | Contact form dan inbox | Berhasil diuji | Konfirmasi pengguna |
-| M-12 | Custom dialog link | Berhasil, tidak ada error yang dilaporkan | Konfirmasi pengguna |
+| ID | Scenario | Reported result |
+|---|---|---|
+| M-01 | Production site opens over HTTPS | Passed |
+| M-02 | Admin login using the production account | Passed |
+| M-03 | Session remains available after page refresh | Passed |
+| M-04 | Profile Editor saves changes | Passed |
+| M-05 | Project create, edit, and delete | Passed |
+| M-06 | Media upload and display | Passed |
+| M-07 | Draft/published visibility and public preview | Passed |
+| M-08 | Public contact form submission | Passed |
+| M-09 | Message appears in owner Inbox | Passed |
+| M-10 | Logout and restricted dashboard access | Passed |
 
-Status pada tabel ini berasal dari konfirmasi manual anggota kelompok. Ini bukan laporan hasil runner automated testing.
+These rows record the owner's confirmation in the development conversation. Add screenshots from the browser to `docs/evidence/` before submission if required by the instructor.
 
-## Automated test collection
+## 3. Automated API testing (Postman)
 
-Import `postman/ProfiCMS.postman_collection.json` ke Postman. Collection mencakup pemeriksaan:
+**Environment:** localhost PHP API (`http://localhost:8000/api`)
+**Collection:** `postman/ProfiCMS-API-Automated-Tests.postman_collection.json`
+**Run result reported:** 28 requests, 52 assertions passed, 0 failed, 0 skipped, 0 runtime errors.
 
-1. Login valid.
-2. Session aktif.
-3. Public profile hanya berisi published content.
-4. Admin profile dapat mengambil data admin.
-5. Public projects hanya berisi published content.
-6. Admin projects dapat mengambil data admin.
-7. Media list mengembalikan struktur data.
-8. Inbox admin dapat dibuka.
-9. Section tanpa nama ditolak.
-10. Project tanpa judul ditolak.
-11. Contact form menolak email tidak valid.
-12. Contact form menolak pesan terlalu pendek.
-13. Logout berhasil.
-14. Session setelah logout ditolak.
-15. Write project tanpa login ditolak.
-16. Write profile tanpa login ditolak.
-17. Inbox tanpa login ditolak.
-18. Delete media tanpa login ditolak.
+| Metric | Result |
+|---|---:|
+| Requests | 28 |
+| Assertions passed | 52 |
+| Assertions failed | 0 |
+| Skipped | 0 |
+| Runner errors | 0 |
 
-Koleksi menyediakan assertion Postman pada response. Test tersebut belum dinyatakan lulus sampai collection benar-benar dijalankan pada lingkungan lokal dan hasil run disimpan.
+The suite checks CSRF token retrieval, public endpoints, login/session, authenticated reads, rejection of writes without CSRF, temporary draft creation and publication, draft visibility, project cleanup, invalid payloads, logout, and protected access after logout.
 
-## Cara menjalankan Postman collection
+Some requests create one temporary draft section and one temporary project, publish them for visibility checks, then delete both. Run the collection from the beginning and do not interrupt it during the create/cleanup sequence.
 
-1. Start Apache/MySQL di XAMPP.
-2. Start PHP server pada port 8000.
-3. Start Vite pada port 5173.
-4. Import file `postman/ProfiCMS.postman_collection.json` ke Postman.
-5. Isi collection variables `adminUsername` dan `adminPassword` menggunakan akun lokal yang sah. Jangan commit nilai password.
-6. Jalankan request dalam urutan yang tersedia agar sesi login digunakan oleh request admin.
-7. Periksa hasil tab **Test Results**.
-8. Simpan/export hasil run dan tambahkan ke repository atau laporan PDF.
+**Production automation limitation:** direct Postman requests to InfinityFree were intercepted by an HTML/JavaScript cookie challenge (HTTP 200 HTML rather than API JSON). Therefore, the 52/52 automated result is a localhost result, not a production API runner result. Production was checked manually in the browser.
 
-Collection mengakses inbox yang sudah ada hanya untuk membaca daftar. Request validasi sengaja mengirim payload tidak valid agar tidak membuat data uji. Request contact form yang valid dan upload media perlu diuji manual dengan data uji dan dibersihkan setelahnya.
+## 4. Lighthouse Accessibility
 
-## Pengujian tambahan yang masih diperlukan
+The owner reported the following Lighthouse Accessibility results on 14 December 2026:
 
-- [ ] Jalankan ulang `npm.cmd run build` setelah semua file final digabung.
-- [ ] Jalankan semua Postman test dan simpan hasilnya.
-- [ ] Uji upload file JPEG/PNG/WEBP/GIF yang valid.
-- [ ] Pastikan file lebih dari 5 MB dan MIME tidak diizinkan ditolak.
-- [ ] Uji draft tidak muncul di public endpoint dan public profile.
-- [ ] Uji semua endpoint admin tanpa sesi.
-- [ ] Uji form menggunakan keyboard saja.
-- [ ] Jalankan Lighthouse Accessibility dan catat skor (target brief ≥ 90).
-- [ ] Uji browser/perangkat lain di luar Chrome DevTools.
-- [ ] Uji production URL setelah deployment.
-- [ ] Uji CSRF setelah implementasinya ditambahkan.
+| Page | Accessibility score |
+|---|---:|
+| Public Profile (`/portfolio`) | 100/100 |
+| Login (`/`) | 100/100 |
+| Admin Dashboard (authenticated) | 100/100 |
 
-## Kesimpulan
+Lighthouse displayed a redirect notice related to the hosting verification query parameter (for example `?i=1`, `?i=2`, `?i=3`). The Accessibility score remained 100 in the supplied screenshots. Save the original screenshots to `docs/evidence/` and include the redirect note when presenting results.
 
-Fitur utama telah dilaporkan berhasil melalui pengujian manual lokal. Automated test, Lighthouse Accessibility, dan production testing masih memerlukan bukti run yang tersimpan. Jangan menyatakan kriteria tersebut lulus sebelum hasil tes tersedia.
+Automatic Lighthouse checks do not replace the manual keyboard/accessibility checks. Perform and record keyboard focus, logical tab order, visible focus indicators, and control names/states separately.
+
+## 5. Source validation
+
+A PHP syntax lint was run against 15 PHP files in the supplied local source archive; all returned “No syntax errors detected”. A Linux-side Vite build could not be reproduced from the uploaded Windows `node_modules` because the package archive did not include the Linux native optional binding. The owner previously showed successful Vite build output on the Windows workstation. Re-run `npm.cmd run build` on the project workstation after final merge and save the terminal screenshot.
+
+## 6. Evidence files to add
+
+Save the original, unedited screenshots using these suggested names:
+
+- `docs/evidence/postman-local-52-of-52.png`
+- `docs/evidence/lighthouse-public-profile-100.png`
+- `docs/evidence/lighthouse-login-100.png`
+- `docs/evidence/lighthouse-admin-100.png`
+- `docs/evidence/production-manual-smoke-test.png`
+- `docs/evidence/vite-build-success.png`
+
+Do not fabricate or recreate test result screenshots. Use captures from the actual test runs.
+
+## 7. Remaining checks
+
+- [ ] Complete and record manual keyboard-only accessibility checks.
+- [ ] Replace sample seed text/content on the live public profile with final owner content.
+- [ ] Re-run Windows `npm.cmd run build` after the final GitHub sync.
+- [ ] Re-test production login/session/write/logout after the production session-cookie patch.
+- [ ] Add the evidence screenshots listed above.
+- [ ] Record and link the final video demo (maximum 5 minutes).
+- [ ] Implement A1 only if the group decides to pursue the additional offline/PWA criterion; it is not currently implemented.
+
+## Conclusion
+
+The T1 feature flows were reported as successful in production manual checks. The API automated suite passed 52/52 assertions on localhost. Lighthouse Accessibility scored 100/100 on all three tested pages. These results should be represented with their actual test environments; the production API was not run through Postman because InfinityFree intercepted direct client requests with a browser-verification challenge.

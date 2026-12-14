@@ -1,285 +1,179 @@
 # ProfiCMS REST API Reference
 
-Dokumentasi ini mengikuti endpoint PHP yang digunakan frontend ProfiCMS saat ini. Endpoint development menggunakan file PHP langsung, bukan prefix `/api/v1`.
-
 ## Base URL
 
-```text
-http://localhost:8000/api/
+- Local development: `http://localhost:8000/api`
+- Production: `https://proficms.site.je/backend/api`
+
+Frontend configuration is centralized in `frontend/src/App.jsx`. During Vite development the default API origin is `http://localhost:8000`; production defaults to the same-origin `/backend` path. `VITE_API_BASE_URL` can override this when required.
+
+All API responses use JSON unless the endpoint is an upload request. Session cookies are sent by the frontend with `credentials: "include"`.
+
+## Authentication and CSRF
+
+State-changing requests require a session-bound CSRF token:
+
+1. Call `GET /csrf.php`.
+2. Read `csrfToken` from the JSON response.
+3. Send it in the `X-CSRF-Token` request header for every state-changing request, including login, logout, profile/project/media changes, and public contact submission.
+4. Keep the PHP session cookie. The frontend `apiFetch()` wrapper performs these steps automatically.
+
+`GET /auth.php` checks the current session. `POST /login.php` creates an authenticated session after `password_verify()`. `POST /logout.php` clears it.
+
+## Endpoint summary
+
+| Area | Method | Endpoint | Access | Purpose |
+|---|---|---|---|---|
+| CSRF | GET | `/csrf.php` | Public | Obtain a session-bound CSRF token |
+| Authentication | POST | `/login.php` | Public + CSRF | Log in with username/password |
+| Authentication | GET | `/auth.php` | Authenticated | Read current session user |
+| Authentication | POST | `/logout.php` | Authenticated + CSRF | End the current session |
+| Profile | GET | `/profile.php` | Public | Read published profile sections |
+| Profile | GET | `/profile.php?scope=admin` | Admin session | Read all sections, including drafts |
+| Profile | POST | `/profile.php` | Admin + CSRF | Create a section |
+| Profile | PUT | `/profile.php` | Admin + CSRF | Update a section |
+| Profile | DELETE | `/profile.php?id={id}` | Admin + CSRF | Delete a section |
+| Projects | GET | `/projects.php` | Public | Read published projects |
+| Projects | GET | `/projects.php?scope=admin` | Admin session | Read all projects, including drafts |
+| Projects | POST | `/projects.php` | Admin + CSRF | Create a project |
+| Projects | PUT | `/projects.php` | Admin + CSRF | Update a project |
+| Projects | DELETE | `/projects.php?id={id}` | Admin + CSRF | Delete a project |
+| Media | GET | `/media.php` | Public | Read media metadata |
+| Media | POST | `/media.php` | Admin + CSRF | Upload an image (`multipart/form-data`, field `file`) |
+| Media | PATCH | `/media.php` | Admin + CSRF | Set the profile photo using JSON `id` |
+| Media | DELETE | `/media.php?id={id}` | Admin + CSRF | Delete a media item and its stored file |
+| Messages | POST | `/messages.php` | Public + CSRF | Submit the contact form |
+| Messages | GET | `/messages.php` | Admin session | Read the owner inbox |
+| Messages | PATCH | `/messages.php?id={id}` | Admin + CSRF | Mark a message as read |
+| Messages | DELETE | `/messages.php?id={id}` | Admin + CSRF | Delete a message |
+
+## Request examples
+
+### Get a CSRF token
+
+```http
+GET /csrf.php
 ```
 
-Frontend mengirim request dengan `credentials: "include"` agar cookie PHP session ikut dikirim. Request JSON memakai `Content-Type: application/json`, sedangkan upload menggunakan `multipart/form-data` dari `FormData`.
-
-## Authentication and session
-
-| Method | Endpoint | Akses | Fungsi |
-|---|---|---|---|
-| POST | `/login.php` | Publik | Membuat sesi admin setelah kredensial valid |
-| GET | `/auth.php` | Session check | Mengembalikan user session atau HTTP 401 |
-| POST | `/logout.php` | Sesi aktif | Menghapus sesi login |
-
-### POST `/login.php`
-
-Request:
-
-```json
-{
-  "username": "admin",
-  "password": "YOUR_LOCAL_ADMIN_PASSWORD"
-}
-```
-
-Response sukses `200`:
+Successful response:
 
 ```json
 {
   "success": true,
-  "message": "Login successful.",
-  "user": {
-    "id": 1,
-    "username": "admin",
-    "email": "admin@example.local"
-  }
+  "csrfToken": "<session-bound-token>"
 }
 ```
 
-Kredensial salah menghasilkan `401`. Username atau password kosong menghasilkan `400`. Password di database harus berupa hash `password_hash()` dan diverifikasi dengan `password_verify()`.
+### Login
 
-### GET `/auth.php`
-
-- `200`: sesi aktif, response berisi `success: true` dan data user.
-- `401`: belum terautentikasi.
-
-### POST `/logout.php`
-
-Menghapus data session dan cookie session. Response sukses `200`.
-
-## Profile sections
-
-Endpoint file: `/profile.php`
-Tabel database: `profile_sections`.
-
-| Method | URL | Akses | Keterangan |
-|---|---|---|---|
-| GET | `/profile.php` | Publik | Mengambil section `published` saja |
-| GET | `/profile.php?scope=admin` | Admin | Mengambil semua section termasuk draft |
-| POST | `/profile.php` | Admin | Membuat section |
-| PUT | `/profile.php` | Admin | Memperbarui title, content, status berdasarkan id |
-| DELETE | `/profile.php?id={id}` | Admin | Menghapus section |
-
-### POST `/profile.php`
+```http
+POST /login.php
+Content-Type: application/json
+X-CSRF-Token: <token>
+```
 
 ```json
 {
-  "section_name": "about",
-  "title": "About me",
-  "content": "<p>Profile content</p>",
+  "username": "admin",
+  "password": "<local-password>"
+}
+```
+
+Successful response contains `success: true` and a safe `user` object (`id`, `username`, `email`). Password hashes are never returned.
+
+### Create profile section
+
+```http
+POST /profile.php
+Content-Type: application/json
+X-CSRF-Token: <token>
+```
+
+```json
+{
+  "section_name": "experience",
+  "title": "Experience",
+  "content": "<p>Relevant experience...</p>",
   "status": "draft"
 }
 ```
 
-`section_name` wajib dan maksimal 100 karakter. `status` menerima `draft` atau `published`; nilai selain `published` diperlakukan sebagai `draft`. Konten rich text disanitasi di backend.
+`section_name` is required (maximum 100 characters). `status` is `draft` or `published`. Rich text is sanitized on the server.
 
-### PUT `/profile.php`
+### Create project
 
-```json
-{
-  "id": 1,
-  "title": "About me",
-  "content": "<p>Updated profile content</p>",
-  "status": "published"
-}
+```http
+POST /projects.php
+Content-Type: application/json
+X-CSRF-Token: <token>
 ```
-
-PUT tidak mengubah `section_name` pada implementasi saat ini.
-
-### DELETE `/profile.php?id=1`
-
-Menghapus satu section berdasarkan id.
-
-## Projects
-
-Endpoint file: `/projects.php`
-Tabel database: `projects`.
-
-| Method | URL | Akses | Keterangan |
-|---|---|---|---|
-| GET | `/projects.php` | Publik | Mengambil proyek `published` saja |
-| GET | `/projects.php?scope=admin` | Admin | Mengambil semua proyek termasuk draft |
-| POST | `/projects.php` | Admin | Membuat proyek |
-| PUT | `/projects.php` | Admin | Memperbarui proyek berdasarkan id |
-| DELETE | `/projects.php?id={id}` | Admin | Menghapus proyek |
-
-### POST `/projects.php`
 
 ```json
 {
   "title": "Portfolio project",
   "description": "Project description",
-  "status": "published",
-  "image_path": "uploads/your-image.webp"
-}
-```
-
-`title` wajib dan maksimal 180 karakter. `image_path` bersifat opsional dan harus berupa path lokal `uploads/<filename>` dari Media Manager. Format path divalidasi server.
-
-### PUT `/projects.php`
-
-```json
-{
-  "id": 1,
-  "title": "Updated project title",
-  "description": "Updated description",
   "status": "draft",
-  "image_path": "uploads/your-image.webp"
+  "image_path": null
 }
 ```
 
-### DELETE `/projects.php?id=1`
+Project title is required (maximum 180 characters). Image path must refer to an item in the media library.
 
-Menghapus proyek berdasarkan id.
+### Upload media
 
-## Media
-
-Endpoint file: `/media.php`
-Tabel database: `media`.
-
-| Method | URL | Akses | Keterangan |
-|---|---|---|---|
-| GET | `/media.php` | Publik | Mengambil metadata media |
-| POST | `/media.php` | Admin | Mengunggah file gambar |
-| PATCH | `/media.php` | Admin | Menetapkan foto profil |
-| DELETE | `/media.php?id={id}` | Admin | Menghapus metadata dan file fisik |
-
-### POST `/media.php`
-
-Gunakan `multipart/form-data` dengan field file bernama `file`.
-
-Validasi pada backend:
-
-- Ukuran maksimum 5 MB.
-- MIME yang diizinkan: `image/jpeg`, `image/png`, `image/webp`, `image/gif`.
-- Nama file penyimpanan dibuat acak.
-- File disimpan di `backend/uploads/` dan path dicatat ke tabel `media`.
-
-### PATCH `/media.php`
-
-```json
-{
-  "id": 1
-}
+```http
+POST /media.php
+Content-Type: multipart/form-data
+X-CSRF-Token: <token>
 ```
 
-Mengatur media yang dipilih sebagai foto profil (`is_profile_photo = 1`) dan menghapus tanda foto profil dari item lainnya.
+Form field: `file`.
 
-### DELETE `/media.php?id=1`
+Allowed detected MIME types are JPEG, PNG, WEBP, and GIF. Maximum size is 5 MB. The server generates a random filename.
 
-Menghapus baris media dan file yang terkait dari folder upload. Pastikan gambar tidak sedang digunakan oleh proyek atau konten profil sebelum menghapusnya.
+### Submit contact form
 
-## Messages / Inbox
-
-Endpoint file: `/messages.php`
-Tabel database: `messages`.
-
-| Method | URL | Akses | Keterangan |
-|---|---|---|---|
-| POST | `/messages.php` | Publik | Mengirim contact message |
-| GET | `/messages.php` | Admin | Mengambil daftar Inbox |
-| PATCH | `/messages.php?id={id}` | Admin | Menandai pesan telah dibaca |
-| DELETE | `/messages.php?id={id}` | Admin | Menghapus pesan |
-
-### POST `/messages.php`
+```http
+POST /messages.php
+Content-Type: application/json
+X-CSRF-Token: <token>
+```
 
 ```json
 {
-  "name": "Visitor name",
+  "name": "Visitor",
   "email": "visitor@example.com",
-  "subject": "Hello",
-  "message": "This is a sample message with more than ten characters.",
+  "subject": "Portfolio inquiry",
+  "message": "I would like to ask about your project.",
   "website": ""
 }
 ```
 
-Validasi:
+The `website` property is a honeypot field and should remain empty. Name, email, subject, and message are validated by the API.
 
-- `name`: wajib, maksimal 100 karakter.
-- `email`: wajib, format email valid, maksimal 150 karakter.
-- `subject`: wajib, maksimal 180 karakter.
-- `message`: 10–5000 karakter.
-- `website`: honeypot; jika terisi, request diberi response sukses generik tetapi tidak disimpan.
+## InfinityFree method compatibility
 
-### GET `/messages.php`
+The InfinityFree production frontend converts `PUT`, `PATCH`, and `DELETE` requests into `POST` with a restricted `_method` query parameter. The backend resolves this only when the actual HTTP method is POST. Local development uses the original HTTP verbs. Example production request:
 
-Mengembalikan daftar pesan terbaru untuk Inbox admin. Endpoint dilindungi session.
-
-### PATCH `/messages.php?id=1`
-
-Mengubah `is_read` menjadi `1`.
-
-### DELETE `/messages.php?id=1`
-
-Menghapus pesan berdasarkan id.
-
-## Response shape dan HTTP status
-
-Response JSON umum:
-
-```json
-{
-  "success": true,
-  "message": "Operation completed.",
-  "data": []
-}
+```http
+POST /projects.php?id=12&_method=DELETE
+X-CSRF-Token: <token>
 ```
 
-Field yang muncul bergantung endpoint.
+Do not use `_method` to bypass authentication or CSRF validation; both checks still run on the effective write operation.
 
-| HTTP | Arti |
-|---:|---|
-| 200 | Berhasil |
-| 201 | Resource berhasil dibuat |
-| 204 | CORS preflight OPTIONS berhasil |
-| 400 | Request body tidak valid atau field wajib tidak tersedia |
-| 401 | Sesi tidak valid / belum login |
-| 404 | Resource tidak ditemukan |
-| 405 | HTTP method tidak didukung |
-| 422 | Validasi input gagal |
-| 500 | Kesalahan internal/database/media |
+## Error responses
 
-## Contoh cURL
+| HTTP status | Meaning |
+|---|---|
+| 400 | Invalid request body or missing required request data |
+| 401 | Missing/invalid session or invalid login credentials |
+| 404 | Requested record not found |
+| 405 | HTTP method not allowed |
+| 419 | Missing or invalid CSRF token |
+| 422 | Valid JSON but invalid field value/file |
+| 500 | Generic server/database operation failure; details go to server log |
 
-### Mengambil profil publik
+## CORS and same-origin production
 
-```bash
-curl http://localhost:8000/api/profile.php
-```
-
-### Login (cookie session disimpan ke file lokal)
-
-```bash
-curl -i -c cookies.txt \
-  -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"YOUR_LOCAL_ADMIN_PASSWORD"}' \
-  http://localhost:8000/api/login.php
-```
-
-### Mengambil seluruh section admin setelah login
-
-```bash
-curl -b cookies.txt "http://localhost:8000/api/profile.php?scope=admin"
-```
-
-### Logout
-
-```bash
-curl -b cookies.txt -X POST http://localhost:8000/api/logout.php
-```
-
-## Batasan deployment
-
-- CORS saat ini disetel untuk `http://localhost:5173`.
-- API URL frontend saat ini menggunakan `http://localhost:8000`.
-- CSRF token protection belum diterapkan.
-- Cookie development menggunakan `secure=false`.
-
-Ubah URL/CORS, aktifkan HTTPS dan secure cookie, implementasikan CSRF, dan uji seluruh endpoint kembali sebelum production.
+The local React development server uses `http://localhost:5173` and calls the PHP server at `http://localhost:8000`, so the development API enables credentialed CORS for that origin. On production, React and PHP API are served from the same origin (`proficms.site.je`), so browser requests are same-origin and do not require a wildcard CORS policy. Do not set `Access-Control-Allow-Origin: *` with credentialed sessions.

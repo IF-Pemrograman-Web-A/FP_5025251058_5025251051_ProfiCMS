@@ -5,7 +5,7 @@ header("Content-Type: application/json; charset=utf-8");
 header("Access-Control-Allow-Origin: http://localhost:5173");
 header("Access-Control-Allow-Credentials: true");
 header("Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS");
-header("Access-Control-Allow-Headers: Content-Type");
+header("Access-Control-Allow-Headers: Content-Type, X-CSRF-Token");
 
 if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
     http_response_code(204);
@@ -13,11 +13,17 @@ if ($_SERVER["REQUEST_METHOD"] === "OPTIONS") {
 }
 
 require_once __DIR__ . "/session.php";
-$method = $_SERVER["REQUEST_METHOD"];
+require_once __DIR__ . "/request_method.php";
+$method = proficms_effective_method();
 $isAdmin = isset($_SESSION["user_id"]);
 
 if ($method !== "GET") {
     require_once __DIR__ . "/auth_guard.php";
+}
+
+if ($method !== "GET") {
+    require_once __DIR__ . "/csrf_guard.php";
+    proficms_require_csrf();
 }
 
 function projects_json_error(int $status, string $message): void

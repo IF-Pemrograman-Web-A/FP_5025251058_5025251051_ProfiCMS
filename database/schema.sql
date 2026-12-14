@@ -1,8 +1,14 @@
-CREATE DATABASE IF NOT EXISTS `proficms`
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE `proficms`;
+-- =============================================================
+-- ProfiCMS database schema
+-- Target: MariaDB 10.4+ / MySQL compatible
+-- Import into the application database selected in phpMyAdmin (local: proficms; hosting: use the database name assigned by the provider).
+--
+-- This file creates the five tables used by the current ProfiCMS
+-- frontend/API. It contains STRUCTURE ONLY (no real user data,
+-- messages, uploaded file records, or passwords).
+--
+-- Select/create the database before importing this file. It creates tables only and does not drop existing tables.
+-- =============================================================
 
 -- -------------------------------------------------------------
 -- 1. users: owner/admin login accounts

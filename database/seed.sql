@@ -13,12 +13,9 @@
 --   - Does not overwrite existing sections or projects.
 --   - Safe to run more than once (checks by section_name/title).
 --
--- Run after database/schema.sql on a FRESH database.
+-- Select the same application database and run after schema.sql on a fresh installation.
 -- Replace this sample content with the owner's real information.
 -- =============================================================
-
-USE `proficms`;
-
 -- -------------------------------------------------------------
 -- 1. Sample public profile sections
 -- section_name values match the current PublicProfile component:

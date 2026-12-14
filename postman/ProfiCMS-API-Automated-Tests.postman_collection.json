@@ -1,0 +1,834 @@
+{
+  "info": {
+    "_postman_id": "8e12c91a-34cd-48b8-9b1e-proficms2026",
+    "name": "ProfiCMS API Automated Tests",
+    "description": "28 ordered API requests with 52 assertions. Successful run reported on localhost. The collection creates and cleans up one temporary section and one temporary project.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000/api",
+      "type": "string"
+    },
+    {
+      "key": "adminUsername",
+      "value": "admin",
+      "type": "string"
+    },
+    {
+      "key": "adminPassword",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "csrfToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testRunId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testSectionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "testProjectId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "01 - Get CSRF token",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/csrf.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('CSRF endpoint returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('CSRF token is returned', () => { pm.expect(j.success).to.eql(true); pm.expect(j.csrfToken).to.be.a('string').and.not.empty; });",
+              "pm.collectionVariables.set('csrfToken', j.csrfToken);",
+              "pm.collectionVariables.set('testRunId', Date.now().toString());"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Public profile endpoint",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/profile.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Public profile returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Public profile returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });",
+              "pm.test('Draft sections are not public', () => pm.expect(j.data.every(x => x.status === 'published')).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - Public projects endpoint",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/projects.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Public projects returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Public projects returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });",
+              "pm.test('Draft projects are not public', () => pm.expect(j.data.every(x => x.status === 'published')).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Public media endpoint",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/media.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Media endpoint returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Media endpoint returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Login with admin credentials",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/login.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"username\": \"{{adminUsername}}\",\n  \"password\": \"{{adminPassword}}\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Set adminUsername and adminPassword in collection variables before running. The collection uses the Postman cookie jar to retain the PHP session."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Valid admin login returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Login response contains safe user details', () => { pm.expect(j.success).to.eql(true); pm.expect(j.user).to.have.property('id'); pm.expect(j.user).to.have.property('username'); pm.expect(j.user).not.to.have.property('password'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Check authenticated session",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/auth.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Authenticated session returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Session contains admin user', () => { pm.expect(j.success).to.eql(true); pm.expect(j.user).to.have.property('id'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - Read all sections as admin",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/profile.php?scope=admin"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin profile list returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Admin profile list returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - Read all projects as admin",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/projects.php?scope=admin"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin projects list returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Admin projects list returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "09 - Read owner inbox as admin",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/messages.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Admin inbox returns HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('Inbox returns an array', () => { pm.expect(j.success).to.eql(true); pm.expect(j.data).to.be.an('array'); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10 - Reject write without CSRF token",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"CSRF negative test {{testRunId}}\",\n  \"description\": \"This request must be rejected.\",\n  \"status\": \"draft\",\n  \"image_path\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Missing CSRF token is rejected with HTTP 419', () => pm.response.to.have.status(419));",
+              "pm.test('CSRF rejection is JSON', () => pm.expect(pm.response.json().success).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "11 - Create temporary draft section",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/profile.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"section_name\": \"postman-test-{{testRunId}}\",\n  \"title\": \"Automated Test Section\",\n  \"content\": \"<p>Temporary section created by Postman automated test.</p>\",\n  \"status\": \"draft\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Section creation returns HTTP 201', () => pm.response.to.have.status(201));",
+              "const j = pm.response.json();",
+              "pm.test('Created section returns an ID', () => { pm.expect(j.success).to.eql(true); pm.expect(j.id).to.exist; });",
+              "pm.collectionVariables.set('testSectionId', String(j.id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "12 - Confirm temporary draft is hidden publicly",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/profile.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Public profile remains HTTP 200', () => pm.response.to.have.status(200));",
+              "const j = pm.response.json();",
+              "pm.test('New draft section is not exposed publicly', () => pm.expect(j.data.some(x => String(x.id) === pm.collectionVariables.get('testSectionId'))).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "13 - Confirm draft appears to admin",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/profile.php?scope=admin"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "pm.test('Admin can read the temporary draft', () => { pm.response.to.have.status(200); pm.expect(j.data.some(x => String(x.id) === pm.collectionVariables.get('testSectionId'))).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "14 - Publish temporary section",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/profile.php?_method=PUT",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{testSectionId}}\",\n  \"title\": \"Automated Test Section Published\",\n  \"content\": \"<p>Temporary section created by Postman automated test.</p>\",\n  \"status\": \"published\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Section update via POST method override returns HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Section update reports success', () => pm.expect(pm.response.json().success).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "15 - Confirm published section is public",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/profile.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "pm.test('Published test section is now public', () => { pm.response.to.have.status(200); pm.expect(j.data.some(x => String(x.id) === pm.collectionVariables.get('testSectionId'))).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "16 - Delete temporary section",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/profile.php?id={{testSectionId}}&_method=DELETE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Section cleanup returns HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Section cleanup reports success', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.collectionVariables.unset('testSectionId');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "17 - Create temporary draft project",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Postman Test Project {{testRunId}}\",\n  \"description\": \"Temporary project created by the ProfiCMS Postman test collection.\",\n  \"status\": \"draft\",\n  \"image_path\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Project creation returns HTTP 201', () => pm.response.to.have.status(201));",
+              "const j = pm.response.json();",
+              "pm.test('Created project returns an ID', () => { pm.expect(j.success).to.eql(true); pm.expect(j.id).to.exist; });",
+              "pm.collectionVariables.set('testProjectId', String(j.id));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "18 - Confirm draft project is hidden publicly",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/projects.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "pm.test('Draft project is hidden from public list', () => { pm.response.to.have.status(200); pm.expect(j.data.some(x => String(x.id) === pm.collectionVariables.get('testProjectId'))).to.eql(false); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "19 - Publish temporary project",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php?_method=PUT",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"id\": \"{{testProjectId}}\",\n  \"title\": \"Postman Test Project Published\",\n  \"description\": \"Temporary project created by the ProfiCMS Postman test collection.\",\n  \"status\": \"published\",\n  \"image_path\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Project update via POST method override returns HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Project update reports success', () => pm.expect(pm.response.json().success).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "20 - Confirm published project is public",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/projects.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const j = pm.response.json();",
+              "pm.test('Published test project appears publicly', () => { pm.response.to.have.status(200); pm.expect(j.data.some(x => String(x.id) === pm.collectionVariables.get('testProjectId'))).to.eql(true); });"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "21 - Delete temporary project",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php?id={{testProjectId}}&_method=DELETE"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Project cleanup returns HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Project cleanup reports success', () => pm.expect(pm.response.json().success).to.eql(true));",
+              "pm.collectionVariables.unset('testProjectId');"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "22 - Reject invalid section payload",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/profile.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Invalid section without section_name\",\n  \"content\": \"\",\n  \"status\": \"draft\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invalid section returns HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Invalid section response reports failure', () => pm.expect(pm.response.json().success).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "23 - Reject project without title",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"description\": \"Invalid project without title\",\n  \"status\": \"draft\",\n  \"image_path\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Project without title returns HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Invalid project response reports failure', () => pm.expect(pm.response.json().success).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "24 - Reject contact form with invalid email",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          },
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/messages.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"name\": \"Postman Automated Test\",\n  \"email\": \"not-an-email\",\n  \"subject\": \"Automated validation test\",\n  \"message\": \"This message is long enough for the validation test.\",\n  \"website\": \"\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Invalid contact email returns HTTP 422', () => pm.response.to.have.status(422));",
+              "pm.test('Invalid contact input is rejected', () => pm.expect(pm.response.json().success).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "25 - Logout admin",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "X-CSRF-Token",
+            "value": "{{csrfToken}}",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/logout.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Logout returns HTTP 200', () => pm.response.to.have.status(200));",
+              "pm.test('Logout response reports success', () => pm.expect(pm.response.json().success).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "26 - Confirm session is invalid after logout",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/auth.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Session after logout returns HTTP 401', () => pm.response.to.have.status(401));",
+              "pm.test('Unauthenticated response reports failure', () => pm.expect(pm.response.json().success).to.eql(false));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "27 - Block inbox access without login",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/messages.php"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Inbox access without login returns HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "28 - Block project creation without login",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json",
+            "type": "text"
+          }
+        ],
+        "url": "{{baseUrl}}/projects.php",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"title\": \"Unauthorized Postman Project\",\n  \"description\": \"Must not be created\",\n  \"status\": \"draft\",\n  \"image_path\": null\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Project write without login returns HTTP 401', () => pm.response.to.have.status(401));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
