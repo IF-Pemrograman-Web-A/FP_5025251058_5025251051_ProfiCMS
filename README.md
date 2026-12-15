@@ -15,8 +15,6 @@ ProfiCMS adalah website profil dan portofolio pribadi yang dilengkapi Content Ma
 | Shine Lee Romenzio Tarigan | 5025251058 |
 | Andra Safir Gemintang | 5025251051 |
 
-AI digunakan sebagai alat bantu pengembangan dan dokumentasi, bukan anggota kelompok, author, atau collaborator. Rincian dan contoh prompt ada di [`docs/AI-Usage.md`](docs/AI-Usage.md).
-
 ## Fitur
 
 ### Public Profile
