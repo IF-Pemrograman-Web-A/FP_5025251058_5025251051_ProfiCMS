@@ -6,6 +6,7 @@
 - `docs/ERD.png` / `docs/ERD.svg` — ERD diagram exports.
 - `docs/Testing-Report.md` — manual production checks, Postman 52/52 localhost result, Lighthouse scores, and remaining checks.
 - `docs/Automated-Testing-Guide.md` — how to import and run the Postman suite.
+- `docs/PWA-Offline-Guide.md` — A1 PWA installation, offline drafts, IndexedDB, and reconnect synchronization acceptance test.
 - `docs/Deployment.md` — InfinityFree deployment layout, SQL import, HTTPS session cookies, and hosting limitations.
 - `docs/AI-Usage.md` — disclosure and representative prompts for AI assistance.
 - `docs/Project-Checklist.md` — mapping to T1, R1–R7, A1–A3, and submission requirements.

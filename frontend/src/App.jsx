@@ -1,5 +1,14 @@
 
 import { useEffect, useRef, useState } from "react";
+import {
+  deleteOfflineSnapshot,
+  enqueueOfflineDraft,
+  getOfflineSnapshot,
+  listOfflineDrafts,
+  removeOfflineDraft,
+  saveOfflineSnapshot,
+  syncOfflineDraftQueue,
+} from "./offlineStore.js";
 
 // Local development talks to the PHP dev server. Production uses the same-origin /backend path.
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? "http://localhost:8000" : "/backend")).replace(/\/+$/, "");
@@ -14,6 +23,8 @@ const AUTH_API = apiUrl("api/auth.php");
 const LOGOUT_API = apiUrl("api/logout.php");
 const MESSAGES_API = apiUrl("api/messages.php");
 const CSRF_API = apiUrl("api/csrf.php");
+const OFFLINE_USER_KEY = "proficms:last-known-admin";
+const OFFLINE_LOGOUT_KEY = "proficms:logout-pending";
 
 // Every state-changing request first obtains a session-bound CSRF token.
 const apiFetch = async (url, options = {}) => {
@@ -299,6 +310,7 @@ export function PublicProfile() {
   const [contactForm, setContactForm] = useState({ name: "", email: "", subject: "", message: "", website: "" });
   const [contactSending, setContactSending] = useState(false);
   const [contactFeedback, setContactFeedback] = useState(null);
+  const [offlineProfile, setOfflineProfile] = useState(false);
 
   useEffect(() => {
     const loadPublicProfile = async () => {
@@ -322,12 +334,41 @@ export function PublicProfile() {
           throw new Error(projectResult.message || "Unable to load projects.");
         }
 
-        setSections(profileResult.data || []);
-        setProjects(projectResult.data || []);
-        setMedia(mediaResponse.ok && mediaResult.success !== false ? (mediaResult.data || []) : []);
+        const nextSections = profileResult.data || [];
+        const nextProjects = projectResult.data || [];
+        const nextMedia = mediaResponse.ok && mediaResult.success !== false ? (mediaResult.data || []) : [];
+
+        setSections(nextSections);
+        setProjects(nextProjects);
+        setMedia(nextMedia);
+        setOfflineProfile(false);
+        await Promise.all([
+          saveOfflineSnapshot("public-profile-sections", nextSections),
+          saveOfflineSnapshot("public-projects", nextProjects),
+          saveOfflineSnapshot("public-media", nextMedia),
+        ]);
       } catch (err) {
-        console.error(err);
-        setError(err.message || "Something went wrong while loading the portfolio.");
+        console.warn("Public profile network request failed; trying the saved offline copy.", err);
+        try {
+          const [cachedSections, cachedProjects, cachedMedia] = await Promise.all([
+            getOfflineSnapshot("public-profile-sections"),
+            getOfflineSnapshot("public-projects"),
+            getOfflineSnapshot("public-media"),
+          ]);
+
+          if (Array.isArray(cachedSections) && Array.isArray(cachedProjects)) {
+            setSections(cachedSections);
+            setProjects(cachedProjects);
+            setMedia(Array.isArray(cachedMedia) ? cachedMedia : []);
+            setOfflineProfile(true);
+            setError("");
+          } else {
+            throw err;
+          }
+        } catch (cacheError) {
+          console.error(cacheError);
+          setError(err.message || "This portfolio has not been saved for offline viewing yet.");
+        }
       } finally {
         setLoading(false);
       }
@@ -401,6 +442,12 @@ export function PublicProfile() {
             <a href="#contact" className="hover:text-[#4688BD]">Contact</a>
           </nav>
         </header>
+
+        {offlineProfile && (
+          <div className="border-b border-[#DDE2DF] bg-[#F4EBDD] px-6 py-3 text-[11px] uppercase tracking-[0.12em] text-[#6F5435] sm:px-10 lg:px-16" role="status">
+            Offline viewing / Showing the most recently saved public profile.
+          </div>
+        )}
 
         <section className="grid gap-8 border-b-2 border-[#263A56] px-6 py-14 sm:px-10 sm:py-20 lg:grid-cols-[1.2fr_0.8fr] lg:items-end lg:px-16">
           <div>
@@ -577,6 +624,15 @@ function AdminDashboard({ user, onLogout }) {
   const [deleting, setDeleting] = useState(false);
 
   const [toast, setToast] = useState(null);
+  const [isOnline, setIsOnline] = useState(() => typeof navigator === "undefined" ? true : navigator.onLine);
+  const [pendingOfflineDrafts, setPendingOfflineDrafts] = useState([]);
+  const [offlineDraftKind, setOfflineDraftKind] = useState("project");
+  const [offlineSectionName, setOfflineSectionName] = useState("");
+  const [offlineDraftTitle, setOfflineDraftTitle] = useState("");
+  const [offlineDraftContent, setOfflineDraftContent] = useState("");
+  const [offlineProjectDescription, setOfflineProjectDescription] = useState("");
+  const [syncingOfflineDrafts, setSyncingOfflineDrafts] = useState(false);
+  const syncLockRef = useRef(false);
 
   // NOTIFICATION SYSTEM
   const showToast = (type, message) => {
@@ -585,6 +641,106 @@ function AdminDashboard({ user, onLogout }) {
       type,
       message,
     });
+  };
+
+  const refreshOfflineDrafts = async () => {
+    try {
+      setPendingOfflineDrafts(await listOfflineDrafts());
+    } catch (error) {
+      console.error("Unable to read offline drafts:", error);
+      showToast("error", "Offline storage is unavailable in this browser.");
+    }
+  };
+
+  const syncPendingOfflineDrafts = async ({ silent = false } = {}) => {
+    if (!navigator.onLine || syncLockRef.current) return;
+
+    syncLockRef.current = true;
+    setSyncingOfflineDrafts(true);
+    try {
+      const result = await syncOfflineDraftQueue(async (draft) => {
+        const endpoint = draft.kind === "section" ? PROFILE_API : PROJECT_API;
+        const response = await apiFetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(draft.payload),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok || body.success === false) {
+          throw new Error(`${response.status}: ${body.message || "Unable to synchronize this draft."}`);
+        }
+        return body;
+      });
+
+      setPendingOfflineDrafts(result.remaining);
+      if (result.synced > 0) {
+        await Promise.all([fetchProjects(), fetchProfile()]);
+        if (!silent) showToast("success", `${result.synced} offline draft(s) synchronized successfully.`);
+      }
+      if (result.errors.length > 0 && !silent) {
+        showToast("warning", result.errors[0].message.includes("401")
+          ? "Your admin session has expired. Sign in again to synchronize the remaining drafts."
+          : `Some drafts remain on this device: ${result.errors[0].message}`);
+      }
+    } catch (error) {
+      console.error("Offline synchronization failed:", error);
+      if (!silent) showToast("error", error.message || "Unable to synchronize offline drafts.");
+    } finally {
+      syncLockRef.current = false;
+      setSyncingOfflineDrafts(false);
+      await refreshOfflineDrafts();
+    }
+  };
+
+  const handleSaveOfflineDraft = async (event) => {
+    event.preventDefault();
+    const cleanTitle = offlineDraftTitle.trim();
+
+    if (!cleanTitle) {
+      showToast("warning", "Please enter a title for your offline draft.");
+      return;
+    }
+
+    try {
+      let payload;
+      if (offlineDraftKind === "section") {
+        const cleanName = offlineSectionName.trim();
+        if (!cleanName) {
+          showToast("warning", "Section name is required.");
+          return;
+        }
+        payload = {
+          section_name: cleanName,
+          title: cleanTitle,
+          content: offlineDraftContent,
+          status: "draft",
+        };
+      } else {
+        payload = {
+          title: cleanTitle,
+          description: offlineProjectDescription.trim(),
+          status: "draft",
+          image_path: null,
+        };
+      }
+
+      await enqueueOfflineDraft(offlineDraftKind, payload);
+      await refreshOfflineDrafts();
+      setOfflineSectionName("");
+      setOfflineDraftTitle("");
+      setOfflineDraftContent("");
+      setOfflineProjectDescription("");
+      showToast("success", "Draft saved on this device in IndexedDB. It will sync when you are online.");
+    } catch (error) {
+      console.error("Unable to save offline draft:", error);
+      showToast("error", error.message || "Unable to save the offline draft.");
+    }
+  };
+
+  const handleRemoveOfflineDraft = async (localId) => {
+    await removeOfflineDraft(localId);
+    await refreshOfflineDrafts();
+    showToast("success", "Offline draft removed from this device.");
   };
 
   useEffect(() => {
@@ -597,45 +753,67 @@ function AdminDashboard({ user, onLogout }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // GET PROJECTS
+  // GET PROJECTS — keep an admin-only IndexedDB snapshot for offline workspace use.
   const fetchProjects = async () => {
     try {
       const response = await apiFetch(`${PROJECT_API}?scope=admin`);
       const result = await response.json();
 
-      if (!response.ok) {
+      if (!response.ok || result.success === false) {
         throw new Error(result.message || "Unable to load projects.");
       }
 
-      setProjects(result.data || []);
+      const rows = result.data || [];
+      setProjects(rows);
+      await saveOfflineSnapshot("admin-projects", rows);
     } catch (error) {
       console.error(error);
-      showToast("error", "Unable to load projects.");
+      if (!navigator.onLine) {
+        const cached = await getOfflineSnapshot("admin-projects");
+        if (Array.isArray(cached)) {
+          setProjects(cached);
+        } else {
+          setProjects([]);
+        }
+      } else {
+        showToast("error", error.message || "Unable to load projects.");
+      }
     } finally {
       setLoadingProjects(false);
     }
   };
 
-  // GET PROFILE
+  // GET PROFILE — keep an admin-only IndexedDB snapshot for offline workspace use.
   const fetchProfile = async () => {
     try {
       const response = await apiFetch(`${PROFILE_API}?scope=admin`);
       const result = await response.json();
 
-      if (!response.ok) {
+      if (!response.ok || result.success === false) {
         throw new Error(result.message || "Unable to load profile.");
       }
 
-      setSections(result.data || []);
+      const rows = result.data || [];
+      setSections(rows);
+      await saveOfflineSnapshot("admin-sections", rows);
     } catch (error) {
       console.error(error);
-      showToast("error", "Unable to load profile.");
+      if (!navigator.onLine) {
+        const cached = await getOfflineSnapshot("admin-sections");
+        if (Array.isArray(cached)) {
+          setSections(cached);
+        } else {
+          setSections([]);
+        }
+      } else {
+        showToast("error", error.message || "Unable to load profile.");
+      }
     } finally {
       setLoadingProfile(false);
     }
   };
 
-  // GET MEDIA
+  // GET MEDIA — image metadata is cached; image files are cached by the service worker as they load.
   const fetchMedia = async () => {
     try {
       const response = await apiFetch(MEDIA_API);
@@ -645,10 +823,17 @@ function AdminDashboard({ user, onLogout }) {
         throw new Error(result.message || "Unable to load media.");
       }
 
-      setMedia(result.data || []);
+      const rows = result.data || [];
+      setMedia(rows);
+      await saveOfflineSnapshot("media-list", rows);
     } catch (error) {
       console.error(error);
-      showToast("error", error.message || "Unable to load media.");
+      if (!navigator.onLine) {
+        const cached = await getOfflineSnapshot("media-list");
+        setMedia(Array.isArray(cached) ? cached : []);
+      } else {
+        showToast("error", error.message || "Unable to load media.");
+      }
     } finally {
       setLoadingMedia(false);
     }
@@ -743,7 +928,8 @@ function AdminDashboard({ user, onLogout }) {
       setMessages(result.data || []);
     } catch (error) {
       console.error(error);
-      showToast("error", error.message || "Unable to load inbox.");
+      if (navigator.onLine) showToast("error", error.message || "Unable to load inbox.");
+      setMessages([]);
     } finally {
       setLoadingMessages(false);
     }
@@ -804,6 +990,21 @@ function AdminDashboard({ user, onLogout }) {
     fetchProfile();
     fetchMedia();
     fetchMessages();
+    refreshOfflineDrafts();
+
+    const handleOffline = () => setIsOnline(false);
+    const handleOnline = async () => {
+      setIsOnline(true);
+      await syncPendingOfflineDrafts({ silent: true });
+      await Promise.all([fetchProjects(), fetchProfile(), fetchMedia(), fetchMessages()]);
+    };
+
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+    };
   }, []);
 
   // CREATE / UPDATE PROJECT
@@ -1011,6 +1212,7 @@ function AdminDashboard({ user, onLogout }) {
     { id: "projects", label: "Projects", icon: "▧" },
     { id: "media", label: "Media Manager", icon: "▤" },
     { id: "inbox", label: "Message Inbox", icon: "✉" },
+    { id: "offline", label: "Offline Drafts", icon: "↻" },
   ];
 
   const pageTitle = {
@@ -1019,6 +1221,7 @@ function AdminDashboard({ user, onLogout }) {
     projects: "Selected work",
     media: "Image library",
     inbox: "Visitor messages",
+    offline: "Drafts saved on this device",
   };
 
   return (
@@ -1081,6 +1284,13 @@ function AdminDashboard({ user, onLogout }) {
               <button onClick={onLogout} className="border border-[#D5E0E5] px-3 py-2 text-[12px] uppercase tracking-[0.15em] transition hover:border-[#263A56] hover:bg-[#263A56] hover:text-[#F8F8F1]">Log out ↗</button>
             </div>
           </header>
+
+          <div className={`mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-4 py-3 text-[11px] ${isOnline ? "border-[#DDE2DF] bg-[#FCFCF7]/75 text-[#596A7D]" : "border-[#D9C6A8] bg-[#F4EBDD] text-[#6F5435]"}`} role="status" aria-live="polite">
+            <span>{isOnline ? "ONLINE / Changes can be synchronized." : "OFFLINE / Saved workspace data is read-only; new drafts stay on this device until sync."}</span>
+            <button type="button" onClick={() => setActivePage("offline")} className="font-semibold uppercase tracking-[0.12em] underline underline-offset-4">
+              {pendingOfflineDrafts.length} pending draft(s) ↗
+            </button>
+          </div>
 
           {/* OVERVIEW */}
           {activePage === "overview" && (
@@ -1176,6 +1386,96 @@ function AdminDashboard({ user, onLogout }) {
             </section>
           )}
 
+          {/* OFFLINE DRAFTS */}
+          {activePage === "offline" && (
+            <section className="pt-9 sm:pt-14">
+              <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6">
+                <div>
+                  <p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Local first / IndexedDB</p>
+                  <h1 className="mt-4 font-sans text-[clamp(32px,4.2vw,48px)] font-medium leading-[1.04] tracking-[-0.045em]">Offline drafts</h1>
+                </div>
+                <p className="max-w-[245px] text-[11px] leading-[1.7] text-[#596A7D]">Create a draft without a connection. It is stored in this browser and sent to the API after you reconnect.</p>
+              </div>
+
+              <div className="mb-7 rounded-xl border border-[#DDE2DF] bg-[#FCFCF7]/85 p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.17em] text-[#596A7D]">Connection status</p>
+                    <p className="mt-1 font-serif text-xl">{isOnline ? "You are online." : "You are offline."}</p>
+                  </div>
+                  <button type="button" onClick={() => syncPendingOfflineDrafts()} disabled={!isOnline || pendingOfflineDrafts.length === 0 || syncingOfflineDrafts} className="min-h-10 rounded-lg bg-[#304B8E] px-4 py-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-white transition hover:bg-[#263A56] disabled:cursor-not-allowed disabled:opacity-40">
+                    {syncingOfflineDrafts ? "Syncing..." : "Sync now ↗"}
+                  </button>
+                </div>
+                <p className="mt-3 text-[11px] leading-5 text-[#596A7D]">Pending drafts: <strong>{pendingOfflineDrafts.length}</strong>. Drafts are saved locally first; publishing is always completed by the server after synchronization.</p>
+              </div>
+
+              <form onSubmit={handleSaveOfflineDraft} className="mb-9 grid gap-4 border-y border-[#DDE2DF] py-6">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="offline-draft-kind" className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Draft type</label>
+                    <select id="offline-draft-kind" value={offlineDraftKind} onChange={(event) => setOfflineDraftKind(event.target.value)} className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 text-[12px]">
+                      <option value="project">Portfolio project</option>
+                      <option value="section">Profile section</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="offline-draft-title" className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Title</label>
+                    <input id="offline-draft-title" required maxLength={180} value={offlineDraftTitle} onChange={(event) => setOfflineDraftTitle(event.target.value)} placeholder="Give this draft a title" className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 text-[12px]" />
+                  </div>
+                </div>
+
+                {offlineDraftKind === "section" ? (
+                  <>
+                    <div>
+                      <label htmlFor="offline-section-name" className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Section name</label>
+                      <input id="offline-section-name" required maxLength={100} value={offlineSectionName} onChange={(event) => setOfflineSectionName(event.target.value)} placeholder="e.g. Awards, Experience" className="min-h-11 w-full rounded-lg border border-[#DDE2DF] bg-white px-3 text-[12px]" />
+                    </div>
+                    <div>
+                      <label htmlFor="offline-section-content" className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Content</label>
+                      <textarea id="offline-section-content" rows={5} value={offlineDraftContent} onChange={(event) => setOfflineDraftContent(event.target.value)} placeholder="Write the section content. It will be created as a draft." className="w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-3 text-[12px] leading-6" />
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <label htmlFor="offline-project-description" className="mb-2 block text-[11px] uppercase tracking-[0.15em] text-[#596A7D]">Description</label>
+                    <textarea id="offline-project-description" rows={4} value={offlineProjectDescription} onChange={(event) => setOfflineProjectDescription(event.target.value)} placeholder="Describe the project. It will be created as a draft." className="w-full rounded-lg border border-[#DDE2DF] bg-white px-3 py-3 text-[12px] leading-6" />
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="max-w-xl text-[11px] leading-5 text-[#596A7D]">This action writes to IndexedDB on this device only. It does not contact the server until you press Sync now or reconnect.</p>
+                  <button type="submit" className="min-h-11 rounded-lg bg-[#4688BD] px-5 py-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-white transition hover:bg-[#304B8E]">Save to this device ↗</button>
+                </div>
+              </form>
+
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <p className="text-[12px] uppercase tracking-[0.2em] text-[#596A7D]">Synchronization queue / {pendingOfflineDrafts.length}</p>
+                <button type="button" onClick={refreshOfflineDrafts} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] underline underline-offset-4">Refresh queue</button>
+              </div>
+              {pendingOfflineDrafts.length === 0 ? (
+                <div className="border border-dashed border-[#DDE2DF] py-14 text-center">
+                  <p className="font-serif text-2xl italic">Nothing waiting to sync.</p>
+                  <p className="mt-2 text-[12px] text-[#596A7D]">Offline drafts will appear here until the server confirms them.</p>
+                </div>
+              ) : (
+                <div className="divide-y divide-[#DDE2DF] border-y border-[#DDE2DF]">
+                  {pendingOfflineDrafts.map((draft) => (
+                    <article key={draft.id} className="flex flex-wrap items-start justify-between gap-4 py-4">
+                      <div className="min-w-0">
+                        <p className="text-[10px] uppercase tracking-[0.15em] text-[#596A7D]">{draft.kind === "section" ? "Profile section" : "Portfolio project"} / Pending</p>
+                        <h2 className="mt-1 break-words font-serif text-xl">{draft.payload?.title || "Untitled draft"}</h2>
+                        <p className="mt-1 text-[11px] text-[#596A7D]">Saved {new Date(draft.createdAt).toLocaleString()}</p>
+                        {draft.lastError && <p className="mt-2 text-[11px] text-[#9A4D41]">Last sync issue: {draft.lastError}</p>}
+                      </div>
+                      <button type="button" onClick={() => handleRemoveOfflineDraft(draft.localId)} className="rounded-lg border border-[#E5C9C2] px-3 py-2 text-[10px] uppercase tracking-[0.12em] text-[#A54F45]">Remove local draft</button>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* MEDIA */}
           {activePage === "media" && (
             <section className="pt-9 sm:pt-14">
@@ -1189,7 +1489,12 @@ function AdminDashboard({ user, onLogout }) {
           {activePage === "inbox" && (
             <section className="pt-9 sm:pt-14">
               <div className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-[#DDE2DF] pb-6"><div><p className="text-[12px] uppercase tracking-[0.22em] text-[#596A7D]">Visitor contact / Inbox</p><h1 className="mt-4 font-sans text-[clamp(30px,4vw,44px)] font-medium leading-[1.04] tracking-[-0.045em]">Messages received</h1></div><p className="text-[12px] text-[#596A7D]">{messages.filter((item) => Number(item.is_read) === 0).length} unread</p></div>
-              {loadingMessages ? <p className="py-10 text-sm text-[#596A7D]">Loading messages…</p> : messages.length === 0 ? <div className="rounded-xl border border-dashed border-[#DDE2DF] px-5 py-16 text-center"><p className="font-serif text-2xl italic">Your inbox is quiet.</p><p className="mt-2 text-[12px] text-[#596A7D]">Messages submitted through the public contact form will appear here.</p></div> : <div className="space-y-3">{messages.map((item) => <article key={item.id} className={`rounded-xl border p-4 sm:p-5 ${Number(item.is_read) === 0 ? "border-[#BBD7E6] bg-[#F0F7F8]" : "border-[#DDE2DF] bg-white/80"}`}><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="break-words font-serif text-xl">{item.subject}</h2>{Number(item.is_read) === 0 && <span className="rounded-full bg-[#D9EEF4] px-2 py-1 text-[9px] uppercase tracking-[0.1em] text-[#304B8E]">New</span>}</div><p className="mt-1 break-words text-[12px] text-[#586B7E]">{item.name} · <a href={`mailto:${item.email}`} className="text-[#304B8E] underline">{item.email}</a></p></div><time className="text-[10px] text-[#596A7D]">{item.created_at || ""}</time></div><p className="mt-4 whitespace-pre-line break-words text-[13px] leading-6 text-[#344B62]">{item.message}</p><div className="mt-4 flex flex-wrap gap-3 border-t border-[#DDE2DF] pt-3"><a href={`mailto:${encodeURIComponent(item.email)}?subject=${encodeURIComponent(`Re: ${item.subject}`)}`} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Reply by email ↗</a>{Number(item.is_read) === 0 && <button onClick={() => handleMarkMessageRead(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Mark as read</button>}<button onClick={() => handleDeleteMessage(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#A54F45] hover:underline">Delete</button></div></article>)}</div>}
+              {!isOnline ? (
+                <div className="rounded-xl border border-dashed border-[#D9C6A8] bg-[#F4EBDD] px-5 py-12 text-center">
+                  <p className="font-serif text-2xl italic">Inbox requires a connection.</p>
+                  <p className="mt-2 text-[12px] leading-6 text-[#6F5435]">Message contents are intentionally not stored on this device for privacy. Reconnect to load the owner's inbox.</p>
+                </div>
+              ) : loadingMessages ? <p className="py-10 text-sm text-[#596A7D]">Loading messages…</p> : messages.length === 0 ? <div className="rounded-xl border border-dashed border-[#DDE2DF] px-5 py-16 text-center"><p className="font-serif text-2xl italic">Your inbox is quiet.</p><p className="mt-2 text-[12px] text-[#596A7D]">Messages submitted through the public contact form will appear here.</p></div> : <div className="space-y-3">{messages.map((item) => <article key={item.id} className={`rounded-xl border p-4 sm:p-5 ${Number(item.is_read) === 0 ? "border-[#BBD7E6] bg-[#F0F7F8]" : "border-[#DDE2DF] bg-white/80"}`}><div className="flex flex-wrap items-start justify-between gap-3"><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h2 className="break-words font-serif text-xl">{item.subject}</h2>{Number(item.is_read) === 0 && <span className="rounded-full bg-[#D9EEF4] px-2 py-1 text-[9px] uppercase tracking-[0.1em] text-[#304B8E]">New</span>}</div><p className="mt-1 break-words text-[12px] text-[#586B7E]">{item.name} · <a href={`mailto:${item.email}`} className="text-[#304B8E] underline">{item.email}</a></p></div><time className="text-[10px] text-[#596A7D]">{item.created_at || ""}</time></div><p className="mt-4 whitespace-pre-line break-words text-[13px] leading-6 text-[#344B62]">{item.message}</p><div className="mt-4 flex flex-wrap gap-3 border-t border-[#DDE2DF] pt-3"><a href={`mailto:${encodeURIComponent(item.email)}?subject=${encodeURIComponent(`Re: ${item.subject}`)}`} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Reply by email ↗</a>{Number(item.is_read) === 0 && <button onClick={() => handleMarkMessageRead(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#304B8E] hover:underline">Mark as read</button>}<button onClick={() => handleDeleteMessage(item.id)} className="text-[11px] uppercase tracking-[0.12em] text-[#A54F45] hover:underline">Delete</button></div></article>)}</div>}
             </section>
           )}
 
@@ -1241,14 +1546,38 @@ function App() {
 
     const checkSession = async () => {
       try {
+        if (localStorage.getItem(OFFLINE_LOGOUT_KEY) === "1") {
+          if (!navigator.onLine) return;
+          await apiFetch(LOGOUT_API, { method: "POST" });
+          localStorage.removeItem(OFFLINE_LOGOUT_KEY);
+          localStorage.removeItem(OFFLINE_USER_KEY);
+        }
+
         const response = await apiFetch(AUTH_API);
         const result = await response.json();
 
         if (active && response.ok && result.success) {
           setUser(result.user);
+          localStorage.setItem(OFFLINE_USER_KEY, JSON.stringify({
+            id: result.user.id,
+            username: result.user.username,
+          }));
+        } else if (response.status === 401) {
+          localStorage.removeItem(OFFLINE_USER_KEY);
+          if (active) setUser(null);
         }
       } catch (error) {
-        console.error("Authentication check failed:", error);
+        console.warn("Authentication check failed:", error);
+        if (active && !navigator.onLine) {
+          try {
+            const cachedUser = JSON.parse(localStorage.getItem(OFFLINE_USER_KEY) || "null");
+            if (cachedUser?.id && cachedUser?.username && localStorage.getItem(OFFLINE_LOGOUT_KEY) !== "1") {
+              setUser(cachedUser);
+            }
+          } catch {
+            localStorage.removeItem(OFFLINE_USER_KEY);
+          }
+        }
       } finally {
         if (active) setAuthLoading(false);
       }
@@ -1280,6 +1609,11 @@ function App() {
       }
 
       setUser(result.user);
+      localStorage.setItem(OFFLINE_USER_KEY, JSON.stringify({
+        id: result.user.id,
+        username: result.user.username,
+      }));
+      localStorage.removeItem(OFFLINE_LOGOUT_KEY);
       setPassword("");
     } catch (error) {
       const message = error instanceof TypeError
@@ -1293,10 +1627,23 @@ function App() {
 
   const handleLogout = async () => {
     try {
-      await apiFetch(LOGOUT_API, { method: "POST" });
+      if (navigator.onLine) {
+        await apiFetch(LOGOUT_API, { method: "POST" });
+        localStorage.removeItem(OFFLINE_LOGOUT_KEY);
+      } else {
+        // The browser cannot invalidate a server session while offline. Defer it
+        // until the next online visit and do not restore this local admin marker.
+        localStorage.setItem(OFFLINE_LOGOUT_KEY, "1");
+      }
     } catch (error) {
       console.error("Logout request failed:", error);
+      localStorage.setItem(OFFLINE_LOGOUT_KEY, "1");
     } finally {
+      localStorage.removeItem(OFFLINE_USER_KEY);
+      await Promise.allSettled([
+        deleteOfflineSnapshot("admin-sections"),
+        deleteOfflineSnapshot("admin-projects"),
+      ]);
       setUser(null);
       setUsername("");
       setPassword("");

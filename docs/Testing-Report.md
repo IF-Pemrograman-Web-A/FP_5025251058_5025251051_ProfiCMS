@@ -100,3 +100,10 @@ Do not fabricate or recreate test result screenshots. Use captures from the actu
 ## Conclusion
 
 The T1 feature flows were reported as successful in production manual checks. The API automated suite passed 52/52 assertions on localhost. Lighthouse Accessibility scored 100/100 on all three tested pages. These results should be represented with their actual test environments; the production API was not run through Postman because InfinityFree intercepted direct client requests with a browser-verification challenge.
+
+
+## PWA / A1 offline acceptance test
+
+The PWA manifest, service worker, IndexedDB snapshots, and offline draft synchronization workflow have been added on the `feature/pwa-offline` branch. The implementation is not recorded as passed yet. Execute the acceptance test on the deployed HTTPS URL and save evidence before changing the status to passed.
+
+See [`PWA-Offline-Guide.md`](PWA-Offline-Guide.md). Required evidence: service worker active, draft visible in IndexedDB while offline, app/dashboard reloads offline, and pending queue clears after reconnecting.

@@ -26,3 +26,5 @@ frontend/dist/
 Thumbs.db
 .vscode/
 *.log
+
+/frontend/proficms-pwa-dist.zip
