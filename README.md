@@ -214,7 +214,7 @@ Detailed results and reproducible steps:
 
 ## Known Limitations / Remaining Work
 
-- A1 offline/PWA capability (service worker, cache, offline operation, IndexedDB offline write/sync) is not implemented in this release.
+- A1 PWA/offline implementation is present on the `feature/pwa-offline` branch. Do not mark it complete until the deployed HTTPS acceptance test (offline draft stored in IndexedDB and synchronized after reconnect) has passed and evidence is committed. See [`docs/PWA-Offline-Guide.md`](docs/PWA-Offline-Guide.md).
 - Complete manual keyboard-only checks and retain screenshots under `docs/evidence/`.
 - Replace all sample seed content with the final owner's biography, background, projects, and images.
 - Record the final demo video (maximum 5 minutes) and add its share link here before submission.

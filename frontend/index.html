@@ -4,7 +4,65 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#EFEFE1" />
-    <meta name="description" content="ProfiCMS™ — Personal profile and content manager." />
+    <meta name="description" content="ProfiCMS personal profile and content manager." />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="ProfiCMS" />
+
+    <!--
+      InfinityFree free hosting can return its JavaScript verification page
+      instead of a static manifest to the browser's manifest request.
+      Build the manifest as a same-origin Blob to avoid that intercepted request.
+    -->
+    <script>
+      (() => {
+        const origin = window.location.origin;
+        const manifestData = {
+          id: `${origin}/`,
+          name: "ProfiCMS Personal Content Manager",
+          short_name: "ProfiCMS",
+          description: "Personal profile and portfolio content manager.",
+          start_url: `${origin}/`,
+          scope: `${origin}/`,
+          display: "standalone",
+          orientation: "any",
+          background_color: "#EFEFE1",
+          theme_color: "#EFEFE1",
+          categories: ["productivity", "business"],
+          icons: [
+            {
+              src: `${origin}/proficms-pwa-192.png`,
+              sizes: "192x192",
+              type: "image/png",
+              purpose: "any"
+            },
+            {
+              src: `${origin}/proficms-pwa-512.png`,
+              sizes: "512x512",
+              type: "image/png",
+              purpose: "any maskable"
+            },
+            {
+              src: `${origin}/apple-touch-icon.png`,
+              sizes: "180x180",
+              type: "image/png",
+              purpose: "any"
+            }
+          ]
+        };
+
+        const manifestBlob = new Blob([JSON.stringify(manifestData)], {
+          type: "application/manifest+json"
+        });
+        const manifestUrl = URL.createObjectURL(manifestBlob);
+        const manifestLink = document.createElement("link");
+        manifestLink.rel = "manifest";
+        manifestLink.href = manifestUrl;
+        document.head.appendChild(manifestLink);
+      })();
+    </script>
+
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="alternate icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />

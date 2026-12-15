@@ -30,7 +30,7 @@ This checklist maps to the EF234301 Final Project Brief, topic T1 — Profile Pa
 
 | Code | Criterion | Status |
 |---|---|---|
-| A1 | Offline capability: manifest, service worker, cache, offline use, IndexedDB sync for full score | Not implemented / not verified. Do not claim complete. |
+| A1 | Offline capability: manifest, service worker, cache, offline use, IndexedDB sync for full score | Implementation added on `feature/pwa-offline`; pending deployed HTTPS acceptance test and evidence. Do not mark complete before verification. |
 | A2 | Keyboard, labels, alt text, contrast, Lighthouse Accessibility ≥ 90 | Lighthouse reported 100/100 for Public Profile, Login, and Admin Dashboard. Manual keyboard checks still need a recorded checklist. |
 | A3 | Postman collection and ≥10 automated tests | 28 requests / 52 assertions passed on localhost; commit the matching collection and environment template. |
 
@@ -41,6 +41,7 @@ This checklist maps to the EF234301 Final Project Brief, topic T1 — Profile Pa
 - [ ] API documentation matches the current CSRF and method-override implementation.
 - [ ] Postman collection with at least 10 automated tests is committed.
 - [ ] Testing report and actual evidence screenshots are committed.
+- [ ] A1 offline acceptance test passed: app opens offline, draft is stored in IndexedDB, and it synchronizes after reconnecting.
 - [ ] Production HTTPS URL is in README.
 - [ ] Final PDF report is committed under `docs/`.
 - [ ] Editable DOCX report is committed under `docs/` if desired.
@@ -51,3 +52,7 @@ This checklist maps to the EF234301 Final Project Brief, topic T1 — Profile Pa
 ## Final note
 
 The current application is deployed and the T1 workflows are reported as tested. A1 is still outstanding; since it is an additional criterion, record it honestly as not implemented if the team does not have time to implement it. Update this checklist only when the corresponding code/evidence is present.
+
+## A1 implementation guide
+
+Follow [`PWA-Offline-Guide.md`](PWA-Offline-Guide.md) for offline acceptance testing and required evidence.
